@@ -104,7 +104,7 @@ Tools that report into Sonar as external issues are visible to the dashboard; to
 
 ## 1.13 Primary language
 why: The main language determines which analyzers, rules and edition features matter most for this team.
-Confirm the primary language is fully supported in the customer's edition and that its Quality
+Confirm the primary language is fully supported in your edition and that its Quality
 Profile is the one receiving the most attention.
 
 # 2. Administration

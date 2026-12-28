@@ -1,0 +1,56 @@
+1.1 | What version of SonarQube do you have installed? | You run a current LTA or LATEST release on Server (or a supported Cloud plan), with no end-of-life release in production. Record the version in Notes.
+1.2 | Who is using the tool in your organisation, and how many developers and teams? | You know who your users are, and adoption covers most of your engineering organisation. Record the teams and developer count in Notes.
+1.3 | Are many or all of your projects being analysed? | Most (>75%) of your repositories are analysed; your project count in Sonar is broadly in line with the repository count in your DevOps platform.
+1.4 | Is analysis automated as part of your CI pipeline execution? | Analysis runs on every push to your monitored branches without human action.   [GATE → Level 3]
+1.5 | What DevOps platform(s) are you using (e.g., GitHub)? | You have a DevOps platform (GitHub, GitLab, Azure DevOps or Bitbucket) identified and integrated with Sonar, not just a standalone token-based scanner. Record it in Notes.
+1.6 | Are you analysing Pull Requests and seeing the results in your DevOps platform? | Your Pull Requests are analysed and reviewers see the Sonar status and issues inside the PR, with New Code scoped to the change.
+1.7 | Are your Quality Gates failing pipelines or blocking merges? | A failing Quality Gate breaks your build, or technically blocks the merge on your protected branches.   [GATE → Level 4]
+1.8 | Who gets notified when a Quality Gate fails? | A failing gate notifies the author and the team directly, not a shared inbox nobody reads. Record who is notified in Notes.
+1.9 | Who administers your Quality Gates and Quality Profiles? | A named owner or team administers your Quality Gates and Quality Profiles, and your teams know who it is.   [GATE → Level 5]
+1.10 | Do your developers use the SonarQube IDE extension, and connect the IDE to the server? | Your developers use SonarQube for IDE and it is bound to the server (Connected Mode), so the same rules and issues show up as in CI.
+1.11 | Outside of developers and teams, who is using Sonar reporting in your organisation? | Stakeholders beyond developers (leadership, QA, security) use Sonar reporting and act on it. Record who in Notes.
+1.12 | Are you using any security or analysis tools? | You have listed in Notes your other security, analysis or testing tools (and legacy CIs). Answer N/A if there are none.
+1.13 | What is the primary language across most of your projects? | Your primary language is identified, fully supported by the analysers in use, and the focus of your Quality Profiles. Record it in Notes.
+2.1 | Is forced user authentication enabled (Admin > Configuration > Security)? | Forced authentication is on and anonymous access is disabled.
+2.2 | How do you assign global permissions, to users or to groups, and what is your rationale? | Your global permissions are assigned to groups rather than individual users, and you know the rationale for each assignment.
+2.3 | Who has Execute Analysis, Quality Gate/Profile admin, and Administer System permissions? | Only a small, named set of users or groups holds Execute Analysis, Quality Gate/Profile admin and Administer System permissions. Record who in Notes.
+2.4 | Are you using permission templates? | Permission templates set your default project permissions instead of manual per-project setup.
+2.5 | Is SonarQube integrated with GitHub to sync your users and permissions? | Your permissions or groups are synced with GitHub (or the DevOps platform / IdP you use).
+2.6 | Is your project key convention appropriate and consistent? | Your project keys follow a documented, consistent convention.
+2.7 | Do you use any third-party plugins? | You have listed in Notes the third-party plugins you use. Answer N/A if no third-party plugins are installed.
+2.8 | Who installed your third-party plugins, and why? | Each plugin has a known installer and a documented reason for being installed. Record both in Notes.
+2.9 | Are your third-party plugins truly needed, or are any creating noise? | Each plugin adds clear value; you have removed unneeded or noisy plugins.
+3.1 | Is your default Quality Gate Sonar Way? | Your default Quality Gate is Sonar Way, or a controlled extension of it.
+3.2 | Do your custom gates extend Sonar Way? | Your custom gates are built as extensions of Sonar Way and set up by a known owner. Answer N/A if no custom gates exist.
+3.3 | Do your gates have conditions on New Code? | Your gate conditions apply to New Code; overall-code criteria are relaxed or absent.
+3.4 | Are your additional gate criteria meaningful? | Your conditions beyond Sonar Way are meaningful: no 0% coverage or 0% hotspot-review placeholders, and security no looser than reliability.
+3.5 | Are your gates too strict (do projects fail because of the conditions)? Here, No is the good answer. | Yes means your gates are too strict: many projects fail only because of their conditions. No is the good answer: choose No (your gates are achievable and most projects pass) for full marks.
+3.6 | Do you have a large number of custom gates that need a clean-up? Here, No is the good answer. | Yes means you have many custom gates that need clean-up. No is the good answer: choose No (a small, deliberate set of gates) for full marks.
+3.7 | Do you have any gates that are not used at all? Here, No is the good answer. | Yes means some of your gates are not used by any project. No is the good answer: choose No (every gate is in use) for full marks.
+3.8 | Are your gate definitions well controlled? | Your gate definitions are controlled: only the owning group can change a gate, and changes are reviewed.
+3.9 | Do you have a hierarchy or levels of conditions? | Your gates are organised in levels with documented intent (e.g. a standard gate and a stricter one for critical applications).
+4.1 | If you have copied (non-inherited) profiles, how are the rules in those profiles selected, and is there a periodic review? | Your profiles inherit from Sonar Way, or the rules in your copied profiles are chosen deliberately, you know and can justify the differences, and you have a periodic review.
+4.2 | Do you have too many profiles, and is every one actively used (consider clean-up)? | Your number of profiles is sensible and every profile is actively used. Answer No if there are too many or some are unused; focus on your main languages.
+4.3 | If you have multiple profiles, how are the rules organised (hierarchy)? | Your profiles are organised in a documented parent-child hierarchy. Answer N/A if you have only one profile per language.
+5.1 | Do you have any projects last scanned more than 4 weeks ago, and why? Here, No is the good answer. | Yes means some of your projects were last scanned more than 4 weeks ago. No is the good answer: choose No (no stale projects) for full marks, or Partial if a few exist and you know the reasons.
+5.2 | How recent is your most recent scan? | Your newest analyses are from the last few days, showing that analysis is continuous (sort by last analysis, newest first).
+5.3 | Do you have any huge projects, and is analysis performance acceptable? | Your very large projects are analysed with acceptable performance: no complaints about scan duration and no project excluded because scans are too slow.
+5.4 | Does your New Code period/definition make sense (on a representative active project)? | On a representative active project, your New Code definition is deliberate and aligned to your sprint or release cycle (typically under ~10k LOC in the period).
+5.5 | Do you analyse branches? | Branches other than the main branch exist and are analysed as part of your development workflow.
+5.6 | How often do you run analysis, and how do you version your projects (Activity tab)? | Your analysis runs at a regular cadence and versions are set consistently per release (Activity tab).
+5.7 | Are your project permissions based on users or groups, and are those groups meaningful? | Your project permissions are assigned through groups tied to team ownership, and are meaningful.
+5.8 | Do any of your projects override the Quality Gate? Here, No is the good answer. | Yes means projects override the Quality Gate with their own. No is the good answer: choose No (no overrides) for full marks, or Partial if overrides exist but are justified.
+6.1 | Do you use Portfolios or Applications? Who creates and maintains these, how are projects selected, and what reporting need is behind it? | You have Portfolios or Applications, with a named creator/maintainer, a clear selection method and a defined reporting need.
+6.2 | If you use Portfolios, do you use pattern matching on project keys/names (SonarQube Server only)? | Your Portfolios are populated by pattern matching on project keys/names rather than manual selection. Answer N/A if you are not on SonarQube Server.
+6.3 | Do you have other reporting mechanisms (e.g., custom reporting via the web API)? | You have other reporting, such as custom reports built on the Web API or a BI tool. Describe it in Notes.
+6.4 | Do you use the report capabilities effectively? | Your reports are read by stakeholders, drive decisions and are reviewed on a regular cadence.
+7.1 | Do you use AI in your development process? | You use AI assistants or agents in your development process and know which ones. Answer N/A if you use no AI.
+7.2 | If so, what AI do you use? | You can name the AI tools you use (e.g. Copilot, Cursor, coding agents). Record the tools in Notes. Answer N/A if you use no AI.
+7.3 | How do you use AI? | You understand how AI is used in your organisation (autocomplete, agentic coding, review, remediation). Record it in Notes. Answer N/A if you use no AI.
+7.4 | Do you have any initiatives for implementing or expanding AI? | You have a funded initiative or roadmap to implement or expand AI in development.
+7.5 | Are you aware of Sonar's AI features? | You know Sonar's AI features (AI Code Assurance, AI CodeFix, MCP Server, agent features).
+7.6 | Would you be interested in a demo or enablement session? | You would like a demo or enablement session on Sonar's AI features.
+8.1 | Are you aware of Sonar's SCA features? | You know Sonar's SCA features and what is covered.
+8.2 | Do you have any initiatives for implementing open source security in your development workflow? | You have a planned or active initiative to bring open source security into your development workflow.
+8.3 | Which team in your organisation is responsible for security decisions? | A team or owner responsible for security decisions is identified and engaged. Record the team in Notes.
+8.4 | Would you be interested in a demo of SCA? | You would like a demo of SCA.

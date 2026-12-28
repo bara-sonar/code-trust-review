@@ -10,6 +10,51 @@ The questions, sub-areas, "What a Yes looks like" texts and scoring follow the t
 
 Needs Python 3.11 or newer. No packages to install.
 
+## Download
+
+Get the file for your computer from the repository's **Releases** page. It is one program: nothing else to install.
+
+| Computer | File |
+| --- | --- |
+| Windows | `code-trust-review-windows-x64.exe` |
+| macOS, Apple silicon / Intel | `code-trust-review-macos-arm64` / `code-trust-review-macos-x64` |
+| Linux, x64 / arm64 | `code-trust-review-linux-x64` / `code-trust-review-linux-arm64` |
+
+Run it from a terminal, in the folder where you want `out/` to be created. A page opens in your browser.
+
+- **macOS**: the programs are not signed, so clear the quarantine flag once, then run it:
+  `xattr -d com.apple.quarantine code-trust-review-macos-arm64 && chmod +x code-trust-review-macos-arm64 && ./code-trust-review-macos-arm64`
+- **Windows**: SmartScreen may say "Windows protected your PC". Choose **More info**, then **Run anyway**.
+- **Linux**: `chmod +x code-trust-review-linux-x64 && ./code-trust-review-linux-x64`
+
+`SHA256SUMS` in the same release lists the checksums.
+
+With Node 20 or newer you can also run it without downloading a program:
+
+```
+npx github:bara-sonar/code-trust-review
+```
+
+## TypeScript version (preview)
+
+The downloads above are the TypeScript version. From a clone: `node dist/code-trust-review.mjs`. The options, the
+`out/<customer>/` files and `data.json` are the same as below, so either version can re-score the other's data.
+Run through `npx` or as a downloaded program, `out/` is created in the current folder.
+
+Differences from the Python version:
+
+- Answers save as you choose them, and the report updates in place. Questions are put to you as "you"; the exports keep
+  the sheet's own wording (the phrasing is in `assess/sheet-you.psv`).
+- `report.html` opened from disk can be edited: it rescores in the browser, keeps the answers in that browser, and
+  exports them as `answers.toml` or JSON. The developer and repository numbers can only be changed in the app.
+- Proxies come from `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`; the macOS and Windows system proxy settings are not read.
+- Before Node 22.15, only Node's built-in certificate authorities are trusted, not the computer's: use `--ca-file`.
+
+To work on it: sources are in `src/packages/` (see [src/packages/README.md](src/packages/README.md)). Node 24 or newer
+and Deno (`brew install deno`): `npm run check` (typecheck, boundaries, tests), `npm run bundle` (rewrites `dist/`),
+`npm run coverage`, `npm run build:exe` (the programs, in `dist-exe/`; `-- --host` for this computer only),
+`npm run parity` (compares both versions on the saved reviews in `out/`).
+
 ## Run it
 
 ```

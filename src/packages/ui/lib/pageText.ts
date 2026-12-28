@@ -1,0 +1,176 @@
+// The fixed parts of the setup and progress page.
+export const FORM_CSS = String.raw`
+main{max-width:640px}h1{font-size:25px}
+label{display:block;font-weight:600;margin:14px 0 4px}label .opt{font-weight:400;color:var(--mute)}
+input,select{width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.help{font-size:13px;color:var(--mute);margin:5px 0 0}
+.save{font-size:13px;color:var(--mute)}.save button{font-size:12.5px;padding:1px 10px}.err{font-size:13px;color:var(--weak)}
+.toggle{display:flex;gap:8px}
+.toggle button{flex:1;padding:8px}
+details{margin-top:18px}summary{cursor:pointer;color:var(--accent)}
+h3.part{margin-top:24px}#previous{margin-top:18px}input.note{margin-top:6px;font-size:13.5px}
+.actions{display:flex;gap:10px;margin-top:20px;flex-wrap:wrap}.actions button{padding:8px 20px}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button:disabled{opacity:.55;cursor:default}
+.msg{margin-top:14px;border-left:4px solid var(--accent)}.msg.error{border-color:var(--weak)}.msg.warn{border-color:var(--dev)}.msg.ok{border-color:var(--strong)}
+.stages{list-style:none;padding:0;margin:0}.stages li{padding:6px 0;color:var(--mute)}
+.stages li::before{content:"\25CB";display:inline-block;width:24px}
+.stages li.done{color:var(--ink)}.stages li.done::before{content:"\2713";color:var(--strong)}
+.stages li.now{color:var(--ink);font-weight:600}.stages li.now::before{content:"\25CF";color:var(--accent)}
+progress{width:100%;accent-color:var(--accent)}
+[hidden]{display:none!important}
+`;
+export const BODY = String.raw`
+<header><h1>Code Trust Review</h1><p class="lead">Connect to your SonarQube. The review only reads; it changes nothing.</p></header>
+
+<section id="setup">
+<form class="card" id="form" novalidate autocomplete="off">
+<div class="toggle" role="group" aria-label="Product">
+<button type="button" class="on" data-product="server" aria-pressed="true">SonarQube Server</button>
+<button type="button" data-product="cloud" aria-pressed="false">SonarQube Cloud</button></div>
+
+<div id="server-fields"><label for="url">Server URL</label><input id="url" inputmode="url" placeholder="sonarqube.example.com" spellcheck="false">
+<p class="help">With or without http:// or https://. Without it, https is tried first.</p>
+<details><summary>Self-signed certificate</summary>
+<label for="ca_file">CA certificate file <span class="opt">(PEM)</span></label><input id="ca_file" placeholder="/full/path/to/certificate.pem" spellcheck="false"></details></div>
+<div id="cloud-fields" hidden>
+<label for="region">Region</label><select id="region"><option value="eu">EU: sonarcloud.io</option><option value="us">US: sonarqube.us</option></select>
+<label for="org">Organisation key</label><input id="org" spellcheck="false"></div>
+
+<label for="token">Token</label><input id="token" type="password" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true">
+<p class="help">Create a <b>user token</b> at <a id="token-link" target="_blank" rel="noopener noreferrer">your SonarQube</a><span id="token-where"></span>.
+It needs the <b id="permission">Administer System</b> permission.<br>
+The token stays on this computer, is only sent to your SonarQube, and is never saved.</p>
+
+<label for="company">Company name <span class="opt">(optional)</span></label><input id="company" maxlength="100">
+<p class="help">Shown on the report. Defaults to the server name or organisation key.</p>
+
+<h3 class="part">Additional details</h3>
+<p class="help">Optional. These help tailor the report: the SonarQube API cannot see these details.</p>
+<label for="developers">Number of developers</label><input id="developers" inputmode="numeric">
+<label for="repos">Number of repositories in your DevOps platform</label><input id="repos" inputmode="numeric">
+__QUESTIONS__
+<details><summary>Performance</summary>
+<label for="sample">Projects to examine in depth (default 30)</label><input id="sample" inputmode="numeric" placeholder="30">
+<p class="help">The tool reads every project, and runs a deeper check on the most recently analysed ones (branches, pull requests,
+gate enforcement, New Code). More takes longer on large instances.</p></details>
+
+<div class="actions"><button type="submit" class="primary" id="run">Run review</button><button type="button" id="check">Check connection</button><button type="button" id="finish">Finish</button></div>
+<div id="message" class="card msg" role="alert" hidden></div>
+</form>
+<div class="card" id="previous" hidden><h3>Open a previous review</h3>
+<p class="help">From the data saved on this computer: no token needed, and SonarQube is not contacted. You can answer or correct questions in the report.</p>
+<div class="actions" id="reviews"></div></div>
+</section>
+
+<section id="progress" hidden>
+<div class="card"><h3 id="progress-title">Running the review</h3><ul class="stages" id="stages"></ul>
+<div id="deep" hidden><p class="help" id="deep-text"></p><progress id="bar" max="1" value="0"></progress></div>
+<p class="help" id="folder"></p></div>
+<div id="run-warning" class="card msg warn" hidden></div>
+<div id="run-error" class="card msg error" role="alert" hidden></div>
+<div class="actions"><button type="button" id="back" hidden>Back to setup</button></div>
+</section>
+`;
+export const JS = String.raw`
+const $=id=>document.getElementById(id);
+const FIELDS=['url','region','org','token','company','developers','repos','sample','ca_file'];
+const GONE='The tool is no longer running. Start it again, and reload this page from the address it prints.';
+let product='server', held='';
+history.replaceState(null,'','/');
+
+function host(){return $('region').value==='us'?'https://sonarqube.us':'https://sonarcloud.io'}
+function help(){
+ let base=product==='cloud'?host():$('url').value.trim().replace(/\/+$/,'');
+ if(base&&!base.includes('://'))base='https://'+base;
+ const ok=/^https?:\/\/[^\/\s]+/.test(base), link=$('token-link');
+ if(ok){link.href=base+'/account/security';link.textContent=base+'/account/security'}
+ else{link.removeAttribute('href');link.textContent='<your server URL>/account/security'}
+ $('token-where').textContent=' (My Account, then Security)';
+ $('permission').textContent=product==='cloud'?'organisation admin':'Administer System';
+}
+document.querySelectorAll('[data-product]').forEach(b=>b.onclick=()=>{
+ product=b.dataset.product;
+ document.querySelectorAll('[data-product]').forEach(x=>{x.classList.toggle('on',x===b);x.setAttribute('aria-pressed',x===b)});
+ $('server-fields').hidden=product!=='server';$('cloud-fields').hidden=product!=='cloud';message();help()});
+$('url').oninput=help;$('region').onchange=help;help();
+
+function message(kind,text){const m=$('message');m.hidden=!text;m.className='card msg '+(kind||'');m.textContent=text||''}
+function busy(on){['run','check','finish'].forEach(i=>$(i).disabled=on)}
+function values(){const v={product,answers:{}};FIELDS.forEach(i=>v[i]=$(i).value);
+ document.querySelectorAll('[data-q]').forEach(e=>{const r=e.dataset.q,a=e.value.trim(),n=document.querySelector('[data-note="'+r+'"]').value.trim();
+  if(a||n)v.answers[r]={answer:a,notes:n}});
+ return v}
+async function post(path,body){
+ try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  return await r.json()}catch(e){return {error:GONE}}
+}
+// Additional details save without a button, to the running tool's memory, and reach disk with the review.
+const choice=r=>document.querySelector('[data-q="'+r+'"]'),note=r=>document.querySelector('[data-note="'+r+'"]');
+const kept={},waiting={};let queue=Promise.resolve();
+function state(r,text,error){const s=document.querySelector('[data-state="'+r+'"]');s.textContent=text;
+ document.querySelector('[data-retry="'+r+'"]').hidden=!error;document.querySelector('[data-error="'+r+'"]').textContent=error||''}
+function keep(r){clearTimeout(waiting[r]);state(r,'Saving…');
+ queue=queue.then(async()=>{const body={ref:r,answer:choice(r).value,notes:note(r).value.trim()},written=JSON.stringify(body),token=$('token').value.trim();
+  if(kept[r]!==written){
+   const sent=token&&body.notes.includes(token)?{error:'The token is in this note. Put it in the token field only.'}:await post('/api/draft',body);
+   if(sent.error)return state(r,'Not saved,',sent.error);
+   kept[r]=written}
+  state(r,'Saved')})}
+const refOf=e=>e.dataset&&(e.dataset.q||e.dataset.note);
+document.addEventListener('change',e=>{if(refOf(e.target))keep(refOf(e.target))});
+document.addEventListener('input',e=>{const r=e.target.dataset&&e.target.dataset.note;
+ if(r){clearTimeout(waiting[r]);waiting[r]=setTimeout(()=>keep(r),600)}});
+document.addEventListener('keydown',e=>{if(refOf(e.target)&&e.key==='Enter'){e.preventDefault();keep(refOf(e.target))}});
+document.addEventListener('click',e=>{const r=e.target.dataset&&e.target.dataset.retry;if(r)keep(r)});
+fetch('/api/draft').then(r=>r.json()).then(r=>{
+ for(const [ref,a] of Object.entries(r.answers||{})){if(!choice(ref).value)choice(ref).value=a.answer;if(!note(ref).value)note(ref).value=a.notes}
+}).catch(()=>{});
+
+$('check').onclick=async()=>{
+ busy(true);message('','Checking the connection…');
+ const r=await post('/api/check',values());busy(false);
+ if(r.error)message('error',r.error);else if(r.warning)message('warn',r.warning);else message('ok','Connected. The token is valid and has the rights needed.');
+};
+$('form').onsubmit=async e=>{
+ e.preventDefault();busy(true);message('','Checking the connection…');
+ const r=await post('/api/run',values());busy(false);
+ if(r.error&&!r.running){message('error',r.error);return}
+ held=$('token').value;$('token').value='';message();show(true);poll();
+};
+function show(running){$('setup').hidden=running;$('progress').hidden=!running;
+ if(running){$('back').hidden=true;$('run-error').hidden=true;$('progress-title').textContent='Running the review'}}
+$('back').onclick=()=>{$('token').value=held;show(false)};
+function failed(text){$('progress-title').textContent='The review did not finish';$('run-error').textContent=text;$('run-error').hidden=false;$('back').hidden=false}
+
+function paint(s){
+ $('stages').replaceChildren(...s.stages.map((label,i)=>{const li=document.createElement('li');li.textContent=label;
+  li.className=s.state==='done'||i<s.stage?'done':i===s.stage?'now':'';return li}));
+ $('deep').hidden=!s.total;
+ if(s.total){$('bar').max=s.total;$('bar').value=s.done;$('deep-text').textContent='Project '+s.done+' of '+s.total}
+ $('folder').textContent=s.folder?'Saving to '+s.folder:'';
+ $('run-warning').hidden=!s.warning;$('run-warning').textContent=s.warning||'';
+}
+async function status(){try{const r=await fetch('/api/status');return await r.json()}catch(e){return null}}
+async function poll(){
+ const s=await status();
+ if(!s){failed(GONE);return}
+ if(s.state==='idle'){setTimeout(poll,500);return}
+ paint(s);
+ if(s.state==='done')location.assign('/report/report.html');
+ else if(s.state==='error')failed(s.message);
+ else setTimeout(poll,700);
+}
+$('finish').onclick=async()=>{
+ const r=await post('/api/finish',{});
+ if(r.error){message('error',r.error);return}
+ document.querySelector('main').textContent='Finished. The tool has stopped; you can close this tab.';
+};
+status().then(s=>{if(s&&s.state==='running'){show(true);poll()}});
+fetch('/api/reviews').then(r=>r.json()).then(r=>{
+ $('previous').hidden=!r.reviews.length;
+ $('reviews').replaceChildren(...r.reviews.map(name=>{const b=document.createElement('button');b.type='button';b.textContent=name;
+  b.onclick=async()=>{const r=await post('/api/open',{folder:name});if(r.error)message('error',r.error);else location.assign('/report/report.html')};
+  return b}))}).catch(()=>{});
+`;
