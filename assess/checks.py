@@ -2,76 +2,37 @@
 
 A rule returns (answer, evidence) where answer is "Yes", "Partial", "No", "N/A" or None.
 None means "no honest signal in the API": the question is left out of the score and shown under
-"Worth discussing". answers.toml can still override any answer.
+"Still to answer". answers.toml can still override any answer.
 """
 import re
 from collections import Counter
 from datetime import datetime, timezone
+from pathlib import Path
 from statistics import median
 
-# (ref, domain, sub-area, question, flags)
-# flags: R = reverse-scored, G3/G4/G5 = maturity gate, H = heuristic, D = no API signal exists (always "Worth discussing"
-#        unless the person answers it), T = answered in free text, which is shown but never scored
-QUESTIONS = [
-    ("1.1", "Preliminary Questions", "Adoption", "What version of SonarQube is installed?", ""),
-    ("1.2", "Preliminary Questions", "Adoption", "Who is using the tool, and how many developers/teams?", "H"),
-    ("1.3", "Preliminary Questions", "Adoption", "Are many/all projects in the organisation being analysed?", "H"),
-    ("1.4", "Preliminary Questions", "DevOps integration", "Is analysis automated as part of CI pipeline execution?", "G3 H"),
-    ("1.5", "Preliminary Questions", "DevOps integration", "What DevOps platform(s) are you using (e.g., GitHub)?", ""),
-    ("1.6", "Preliminary Questions", "DevOps integration", "Are you analysing Pull Requests and seeing the results in your DevOps platform?", "H"),
-    ("1.7", "Preliminary Questions", "Enforcement & ownership", "Are Quality Gates failing pipelines or blocking merges?", "G4 H"),
-    ("1.8", "Preliminary Questions", "Enforcement & ownership", "Who gets notified when a Quality Gate fails?", "H"),
-    ("1.9", "Preliminary Questions", "Enforcement & ownership", "Who administers Quality Gates and Quality Profiles?", "G5 H"),
-    ("1.10", "Preliminary Questions", "Tooling & reach", "Do developers use the SonarQube IDE extension, and are they connecting the IDE to the server?", "H"),
-    ("1.11", "Preliminary Questions", "Tooling & reach", "Outside of developers and teams, who is using Sonar reporting?", "H"),
-    ("1.12", "Preliminary Questions", "Tooling & reach", "Are you using any security or analysis tools?", "H"),
-    ("1.13", "Preliminary Questions", "Tooling & reach", "What is the primary language across most of your projects?", ""),
-    ("2.1", "Administration", "Authentication & permissions", "Is forced user authentication enabled (Admin > Configuration > Security)?", ""),
-    ("2.2", "Administration", "Authentication & permissions", "Global permissions: users vs groups, and what is the rationale for assignments?", "H"),
-    ("2.3", "Administration", "Authentication & permissions", "Who has Execute Analysis, Quality Gate/Profile admin, and Administer System permissions?", "H"),
-    ("2.4", "Administration", "Templates & conventions", "Are permission templates in use?", "H"),
-    ("2.5", "Administration", "Templates & conventions", "Are they integrated with GitHub for syncing?", ""),
-    ("2.6", "Administration", "Templates & conventions", "Is the project key convention appropriate and consistent?", "H"),
-    ("2.7", "Administration", "Marketplace", "Are any 3rd party plugins in use?", ""),
-    ("2.8", "Administration", "Marketplace", "Who installed them, and why?", "D T"),
-    ("2.9", "Administration", "Marketplace", "Are they truly needed, or creating noise?", "H"),
-    ("3.1", "Quality Gates", "Gate foundations", "Is the default Quality Gate Sonar Way?", ""),
-    ("3.2", "Quality Gates", "Gate foundations", "Do custom gates extend Sonar Way?", ""),
-    ("3.3", "Quality Gates", "Gate foundations", "Are there conditions on New Code?", ""),
-    ("3.4", "Quality Gates", "Condition quality", "Are the additional criteria meaningful?", "H"),
-    ("3.5", "Quality Gates", "Condition quality", "Are gates too strict (do projects fail because of the conditions)?", "R H"),
-    ("3.6", "Quality Gates", "Condition quality", "Is there a large number of custom gates (consider clean-up)?", "R"),
-    ("3.7", "Quality Gates", "Condition quality", "Are any gates not used at all?", "R"),
-    ("3.8", "Quality Gates", "Condition quality", "Are gate definitions well controlled?", "H"),
-    ("3.9", "Quality Gates", "Condition quality", "Is there a hierarchy or levels of conditions?", "H"),
-    ("4.1", "Quality Profiles", "Profile governance", "If copied/non-inherited profiles exist, how are rules selected, and is there a periodic review?", "H"),
-    ("4.2", "Quality Profiles", "Profile governance", "Are there too many profiles, and are they all actively used (consider clean-up)?", ""),
-    ("4.3", "Quality Profiles", "Profile governance", "If multiple profiles exist, how are rules organised (hierarchy)?", ""),
-    ("5.1", "Projects", "Activity & freshness", "Are any projects scanned more than 4 weeks ago, and why?", "R"),
-    ("5.2", "Projects", "Activity & freshness", "How recent is the most recent scan?", ""),
-    ("5.3", "Projects", "Activity & freshness", "Are there any huge projects, and is analysis performance acceptable?", "H"),
-    ("5.4", "Projects", "Analysis setup", "Does the New Code period/definition make sense (on a representative active project)?", "H"),
-    ("5.5", "Projects", "Analysis setup", "Are branches present?", ""),
-    ("5.6", "Projects", "Analysis setup", "What is the frequency of analysis and the versioning approach (Activity tab)?", "H"),
-    ("5.7", "Projects", "Permissions & overrides", "Are project permissions based on users or groups, and are they meaningful?", "H"),
-    ("5.8", "Projects", "Permissions & overrides", "Are there any project-level Quality Gate overrides?", "R"),
-    ("6.1", "Reporting (Leaders)", "Portfolios & Applications", "Are Portfolios/Applications used, who creates and maintains them, and what is the selection method and reporting need?", "H"),
-    ("6.2", "Reporting (Leaders)", "Portfolios & Applications", "If using Portfolios, is pattern matching on project keys/names used (SQS only)?", ""),
-    ("6.3", "Reporting (Leaders)", "Reporting use", "Are there other reporting mechanisms (e.g., custom reporting via the web API)?", "H"),
-    ("6.4", "Reporting (Leaders)", "Reporting use", "Are report capabilities utilised effectively?", "H"),
-    ("7.1", "AI usage", "Current AI usage", "Do they use AI in their process?", "H"),
-    ("7.2", "AI usage", "Current AI usage", "If so, what AI?", "D T"),
-    ("7.3", "AI usage", "Current AI usage", "How is it used?", "D T"),
-    ("7.4", "AI usage", "AI roadmap", "Do they have any initiatives for implementing/expanding AI?", "D"),
-    ("7.5", "AI usage", "AI roadmap", "Is the team aware of SonarQube's AI features?", "H"),
-    ("7.6", "AI usage", "AI roadmap", "Would a walkthrough of those features be useful?", "D"),
-    ("8.1", "Advanced Security", "SCA awareness & plans", "Is the team aware of SonarQube's SCA features?", "H"),
-    ("8.2", "Advanced Security", "SCA awareness & plans", "Are there any initiatives for implementing open source security in the dev workflow?", "D"),
-    ("8.3", "Advanced Security", "Security ownership", "Which team is responsible for security decisions?", "D T"),
-    ("8.4", "Advanced Security", "Security ownership", "Would a walkthrough of SCA be useful?", "D"),
-    ("8.5", "Advanced Security", "Current SCA tooling", "What tools do they currently use for SCA?", "D T"),
-    ("8.6", "Advanced Security", "Current SCA tooling", "How do they use these tools?", "D T"),
-]
+# The team's "Sonar Code Trust Review" sheet is the source of truth. sheet.psv is its Review tab, verbatim:
+# Ref | Sub-area | Question | What a "Yes" looks like. Change the wording there, never here.
+DOMAINS = {"1": "1. Preliminary Questions", "2": "2. Administration", "3": "3. Quality Gates", "4": "4. Quality Profiles",
+           "5": "5. Projects", "6": "6. Reporting (Leaders)", "7": "7. AI Usage", "8": "8. Advanced Security"}
+# R = reverse-scored, G3/G4/G5 = maturity gate, H = heuristic, D = no API signal exists (offered under Additional details)
+_FLAGS = {"1.2": "H", "1.3": "H", "1.4": "G3 H", "1.6": "H", "1.7": "G4 H", "1.8": "H", "1.9": "G5 H", "1.10": "H", "1.11": "H",
+          "1.12": "H", "2.2": "H", "2.3": "H", "2.4": "H", "2.6": "H", "2.8": "D", "2.9": "H", "3.4": "H", "3.5": "R H", "3.6": "R",
+          "3.7": "R", "3.8": "H", "3.9": "H", "4.1": "H", "5.1": "R", "5.3": "H", "5.4": "H", "5.6": "H", "5.7": "H", "5.8": "R",
+          "6.1": "H", "6.3": "H", "6.4": "H", "7.1": "H", "7.2": "D", "7.3": "D", "7.4": "D", "7.5": "H", "7.6": "D", "8.1": "H",
+          "8.2": "D", "8.3": "D", "8.4": "D"}
+# Extra hint in the note box.
+NOTE_HINTS = {"8.1": "Note: SCA tools used today (optional)", "8.2": "Note: how current SCA findings are used (optional)"}
+
+
+def _sheet():
+    text = (Path(__file__).parent / "sheet.psv").read_text(encoding="utf-8")
+    for line in text.splitlines():
+        ref, area, question, looks = line.split(" | ")
+        yield ref, DOMAINS[ref.split(".")[0]], area, question, _FLAGS.get(ref, ""), looks
+
+
+# (ref, domain, sub-area, question, flags, what a "Yes" looks like), in sheet order
+QUESTIONS = list(_sheet())
 
 # Offered under "Additional details" on the setup screen: what the API can never answer.
 NO_SIGNAL = [q for q in QUESTIONS if "D" in q[4].split()]
@@ -952,9 +913,8 @@ class Review:
         signals = self.ai_signals()
         if signals:
             return "Yes", "Sonar AI features are in use: " + "; ".join(signals) + "."
-        if self.d.get("settings") is None and not self.gates:
-            return None, "Settings and gates not readable, so AI feature use is unknown."
-        return "No", "No sign of Sonar AI features switched on (AI CodeFix, AI Code Assurance gates or labels)."
+        # Features switched on prove awareness; none switched on does not prove the opposite, so ask.
+        return None, "No Sonar AI feature is switched on (AI CodeFix, AI Code Assurance gates or labels), which says nothing about awareness."
 
     def q8_1(self):
         f = self.d.get("features")

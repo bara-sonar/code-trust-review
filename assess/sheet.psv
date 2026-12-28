@@ -1,0 +1,56 @@
+1.1 | Platform & adoption | What version of SonarQube is installed? | The installed version is a current LTA or LATEST release on Server (or a supported Cloud plan), with no end-of-life release in production. Record the version in Notes.
+1.2 | Platform & adoption | Who is using the tool, and how many developers/teams? | The users are identified and adoption covers most of the engineering organisation. Record the teams and developer count in Notes.
+1.3 | Platform & adoption | Are many/all projects in the organisation being analysed? | Most (>75%) of the organisation's repositories are analysed; the project count in Sonar is broadly in line with the repo count in the DevOps platform.
+1.4 | CI & DevOps integration | Is analysis automated as part of CI pipeline execution? | Analysis runs on every push to monitored branches without human action.   [GATE → Level 3]
+1.5 | CI & DevOps integration | What DevOps platform(s) are you using (e.g., GitHub)? | A DevOps platform (GitHub, GitLab, Azure DevOps or Bitbucket) is identified and integrated with Sonar, not just a standalone token-based scanner. Record it in Notes.
+1.6 | CI & DevOps integration | Are you analysing Pull Requests and seeing the results in your DevOps platform? | Pull Requests are analysed and reviewers see the Sonar status and issues inside the PR, with New Code scoped to the change.
+1.7 | Gate enforcement & ownership | Are Quality Gates failing pipelines or blocking merges? | A failing Quality Gate breaks the build, or technically blocks the merge on protected branches.   [GATE → Level 4]
+1.8 | Gate enforcement & ownership | Who gets notified when a Quality Gate fails? | A failing gate notifies the author and the team directly, not a shared inbox nobody reads. Record who is notified in Notes.
+1.9 | Gate enforcement & ownership | Who administers Quality Gates and Quality Profiles? | A named owner or team administers Quality Gates and Quality Profiles, and the teams know who it is.   [GATE → Level 5]
+1.10 | Tooling & reach | Do developers use the SonarQube IDE extension, and are they connecting the IDE to the server? | Developers use SonarQube for IDE and it is bound to the server (Connected Mode), so they see the same rules and issues as in CI.
+1.11 | Tooling & reach | Outside of developers and teams, who is using Sonar reporting? | Stakeholders beyond developers (leadership, QA, security) use Sonar reporting and act on it. Record who in Notes.
+1.12 | Tooling & reach | Are you using any security or analysis tools? | Other security, analysis or testing tools (and legacy CIs) are identified and listed in Notes. Answer N/A if there are none.
+1.13 | Tooling & reach | What is the primary language across most of your projects? | The primary language is identified, fully supported by the analysers in use, and the focus of the Quality Profiles. Record it in Notes.
+2.1 | Authentication & permissions | Is forced user authentication enabled (Admin > Configuration > Security)? | Forced authentication is on and anonymous access is disabled.
+2.2 | Authentication & permissions | Global permissions: users vs groups, and what is the rationale for assignments? | Global permissions are assigned to groups rather than individual users, and the rationale for each assignment is known.
+2.3 | Authentication & permissions | Who has Execute Analysis, Quality Gate/Profile admin, and Administer System permissions? | Only a small, named set of users or groups holds Execute Analysis, Quality Gate/Profile admin and Administer System permissions. Record who in Notes.
+2.4 | Templates & conventions | Are permission templates in use? | Permission templates set default project permissions instead of manual per-project setup.
+2.5 | Templates & conventions | Are they integrated with GitHub for syncing? | Permissions or groups are synced with GitHub (or the DevOps platform / IdP in use).
+2.6 | Templates & conventions | Is the project key convention appropriate and consistent? | Project keys follow a documented, consistent convention.
+2.7 | Marketplace | Are any 3rd party plugins in use? | The third-party plugins in use are listed in Notes. Answer N/A if no third-party plugins are installed.
+2.8 | Marketplace | Who installed them, and why? | Each plugin has a known installer and a documented reason for being installed. Record both in Notes.
+2.9 | Marketplace | Are they truly needed, or creating noise? | Each plugin adds clear value; unneeded or noisy plugins have been removed.
+3.1 | Gate foundations | Is the default Quality Gate Sonar Way? | The default Quality Gate is Sonar Way, or a controlled extension of it.
+3.2 | Gate foundations | Do custom gates extend Sonar Way? | Custom gates are built as extensions of Sonar Way and set up by a known owner. Answer N/A if no custom gates exist.
+3.3 | Gate foundations | Are there conditions on New Code? | Gate conditions apply to New Code; overall-code criteria are relaxed or absent.
+3.4 | Condition quality | Are the additional criteria meaningful? | Conditions beyond Sonar Way are meaningful: no 0% coverage or 0% hotspot-review placeholders, and security no looser than reliability.
+3.5 | Condition quality | Are gates too strict (do projects fail because of the conditions)? | Yes = gates are too strict: many projects fail only because of their conditions. Reverse-scored: answer No (gates are achievable and most projects pass) for full marks.
+3.6 | Condition quality | Is there a large number of custom gates (consider clean-up)? | Yes = there are many custom gates that need clean-up. Reverse-scored: answer No (a small, deliberate set of gates) for full marks.
+3.7 | Condition quality | Are any gates not used at all? | Yes = some gates are not used by any project. Reverse-scored: answer No (every gate is in use) for full marks.
+3.8 | Condition quality | Are gate definitions well controlled? | Gate definitions are controlled: only the owning group can change them, and changes are reviewed.
+3.9 | Condition quality | Is there a hierarchy or levels of conditions? | Gates are organised in levels with documented intent (e.g. a standard gate and a stricter one for critical applications).
+4.1 | Profile governance | If copied/non-inherited profiles exist, how are rules selected, and is there a periodic review? | Profiles inherit from Sonar Way, or the rules in copied profiles are chosen deliberately, the deltas are known and justified, and a periodic review exists.
+4.2 | Profile governance | Are there too many profiles, and are they all actively used (consider clean-up)? | The number of profiles is sensible and every profile is actively used. Answer No if there are too many or some are unused; focus on the customer's main languages.
+4.3 | Profile governance | If multiple profiles exist, how are rules organised (hierarchy)? | Profiles are organised in a documented parent-child hierarchy. Answer N/A if only one profile exists per language.
+5.1 | Activity & freshness | Are any projects scanned more than 4 weeks ago, and why? | Yes = some projects were last scanned more than 4 weeks ago. Reverse-scored: answer No (no stale projects) for full marks, or Partial if a few exist and the reasons are known.
+5.2 | Activity & freshness | How recent is the most recent scan? | The newest analyses are from the last few days, showing that analysis is continuous (sort by last analysis, newest first).
+5.3 | Activity & freshness | Are there any huge projects, and is analysis performance acceptable? | Any very large projects are analysed with acceptable performance: no complaints about scan duration and no project excluded because scans are too slow.
+5.4 | Analysis setup | Does the New Code period/definition make sense (on a representative active project)? | On a representative active project, the New Code definition is deliberate and aligned to the sprint or release cycle (typically under ~10k LOC in the period).
+5.5 | Analysis setup | Are branches present? | Branches other than the main branch exist and are analysed as part of the dev workflow.
+5.6 | Analysis setup | What is the frequency of analysis and the versioning approach (Activity tab)? | Analysis runs at a regular cadence and versions are set consistently per release (Activity tab).
+5.7 | Permissions & overrides | Are project permissions based on users or groups, and are they meaningful? | Project permissions are assigned through groups tied to team ownership, and are meaningful.
+5.8 | Permissions & overrides | Are there any project-level Quality Gate overrides? | Yes = projects override the Quality Gate with their own. Reverse-scored: answer No (no overrides) for full marks, or Partial if overrides exist but are justified.
+6.1 | Portfolios & Applications | Are Portfolios/Applications used, who creates and maintains them, and what is the selection method and reporting need? | Portfolios or Applications exist, with a named creator/maintainer, a clear selection method and a defined reporting need.
+6.2 | Portfolios & Applications | If using Portfolios, is pattern matching on project keys/names used (SQS only)? | Portfolios are populated by pattern matching on project keys/names rather than manual selection. Answer N/A if not on SonarQube Server.
+6.3 | Reporting use | Are there other reporting mechanisms (e.g., custom reporting via the web API)? | Other reporting exists, such as custom reports built on the Web API or a BI tool. Describe it in Notes.
+6.4 | Reporting use | Are report capabilities utilised effectively? | Reports are consumed by stakeholders, drive decisions and are reviewed on a regular cadence.
+7.1 | Current AI usage | Do they use AI in their process? | AI assistants or agents are used in the development process and identified. Answer N/A if no AI is used.
+7.2 | Current AI usage | If so, what AI? | The AI tools in use are named (e.g. Copilot, Cursor, coding agents). Record them in Notes. Answer N/A if no AI is used.
+7.3 | Current AI usage | How is it used? | How AI is used is understood (autocomplete, agentic coding, review, remediation). Record it in Notes. Answer N/A if no AI is used.
+7.4 | AI roadmap & Sonar fit | Do they have any initiatives for implementing/expanding AI? | A funded initiative or roadmap exists to implement or expand AI in development.
+7.5 | AI roadmap & Sonar fit | Are they aware of our AI features? | The customer knows Sonar's AI features (AI Code Assurance, AI CodeFix, MCP Server, agent features).
+7.6 | AI roadmap & Sonar fit | Would there be interest in a demo or enablement session? | The customer agrees to a demo or enablement session on Sonar's AI features.
+8.1 | SCA awareness & plans | Are they aware of our SCA features? | The customer knows Sonar's SCA features and what they cover.
+8.2 | SCA awareness & plans | Are there any initiatives for implementing open source security in the dev workflow? | A planned or active initiative exists to bring open source security into the dev workflow.
+8.3 | Security ownership & interest | Which team is responsible for security decisions? | A team or owner responsible for security decisions is identified and engaged. Record the team in Notes.
+8.4 | Security ownership & interest | Would they be interested in a demo of SCA? | The customer agrees to a demo of SCA.

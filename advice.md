@@ -2,7 +2,7 @@
 
 Edit freely. Each `## <ref>` section is shown under its question whenever the answer scores
 below full marks (No or Partial; for reverse-scored questions, Yes or Partial). For questions the API cannot answer
-(shown under "Worth discussing") the `why:` line under the heading is the neutral "why it matters" text (it never asserts a failure). The first docs.sonarsource.com link becomes the Documentation link.
+(shown under "Still to answer") the `why:` line under the heading is the neutral "why it matters" text (it never asserts a failure). The first docs.sonarsource.com link becomes the Documentation link.
 Supported formatting: paragraphs, `-` bullets, **bold**, `code` and [links](https://docs.sonarsource.com).
 After editing, re-run `python review.py --customer "<name>" --offline` to rebuild the dashboard.
 
@@ -338,7 +338,7 @@ No Sonar AI feature is switched on. Review AI Code Assurance (labelling projects
 
 See: [Enable AI CodeFix](https://docs.sonarsource.com/sonarqube-server/project-administration/ai-features/enable-ai-codefix)
 
-## 7.6 Walkthrough
+## 7.6 Demo or enablement session
 why: A short session on the team's own AI use case is a practical way to judge whether these features fit.
 A short session focused on the team's own AI use case is the quickest way to see whether these features fit.
 
@@ -359,15 +359,6 @@ Ask what drives dependency risk decisions today and whether an audit, customer r
 why: The people who decide on security findings are the audience for security results and approvals of related gate changes.
 Knowing who decides on security findings tells you who should see Sonar's security results, and who can approve changes to security-related gate conditions.
 
-## 8.4 SCA walkthrough
+## 8.4 SCA demo
 why: Trying software composition analysis on a real project is the clearest way to judge its value.
 Trying SCA on one of the team's own projects is more convincing than a presentation.
-
-## 8.5 Current SCA tooling
-why: The tools checking dependencies today show where there is overlap to consolidate and where there are gaps.
-Ask which tools check dependencies today. Overlap is a consolidation opportunity; a gap means vulnerable dependencies may go unnoticed.
-
-## 8.6 Use of SCA tooling
-why: A tool whose findings are not acted on gives little protection, so how its results are used matters as much as having it.
-An SCA tool whose findings are not acted on gives little protection. Consider bringing dependency risk into the same quality gate and pull request flow as code issues.
-

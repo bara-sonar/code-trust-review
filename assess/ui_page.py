@@ -2,7 +2,7 @@
 import html
 from itertools import groupby
 
-from .checks import NO_SIGNAL
+from .checks import NO_SIGNAL, NOTE_HINTS
 from .render import CSS
 
 
@@ -12,12 +12,12 @@ def question_fields():
     for domain, questions in groupby(NO_SIGNAL, key=lambda q: q[1]):
         questions = list(questions)
         out.append(f"<details><summary>{html.escape(domain)} ({len(questions)})</summary>")
-        for ref, _domain, _sub, question, flags in questions:
-            control = (f'<input data-q="{ref}" id="q-{ref}" maxlength="300" placeholder="Short answer">' if "T" in flags.split() else
-                       f'<select data-q="{ref}" id="q-{ref}"><option value="">Skip</option><option>Yes</option><option>Partial</option>'
-                       '<option>No</option><option>N/A</option></select>')
-            out.append(f'<label for="q-{ref}">{ref} {html.escape(question)}</label>{control}'
-                       f'<input class="note" data-note="{ref}" maxlength="500" placeholder="Note (optional)" aria-label="Note for {ref}">')
+        for ref, _domain, _sub, question, _flags, looks in questions:
+            control = (f'<select data-q="{ref}" id="q-{ref}" aria-describedby="y-{ref}"><option value="">Skip</option><option>Yes</option>'
+                       '<option>Partial</option><option>No</option><option>N/A</option></select>')
+            out.append(f'<label for="q-{ref}">{ref} {html.escape(question)}</label>'
+                       f'<p class="help" id="y-{ref}">What a Yes looks like: {html.escape(looks)}</p>{control}'
+                       f'<input class="note" data-note="{ref}" maxlength="500" placeholder="{html.escape(NOTE_HINTS.get(ref, "Note (optional)"))}" aria-label="Note for {ref}">')
         out.append("</details>")
     return "".join(out)
 

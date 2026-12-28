@@ -2,11 +2,10 @@
 import html
 import json
 
-from .checks import QUESTIONS
-from .report import LEVELS, action_plan, manual_answer, md, meaning, results
+from .checks import NOTE_HINTS
+from .report import LEVELS, action_plan, headline, manual_answer, md, meaning, note_of, progress, results
 
 esc = html.escape
-FLAGS = {q[0]: q[4].split() for q in QUESTIONS}
 
 CSS = r"""
 :root{--bg:#f5f6f8;--card:#fff;--ink:#17202b;--mute:#566170;--line:#dfe3e9;--accent:#1d4f91;--accent-ink:#fff;
@@ -35,7 +34,7 @@ nav a{color:var(--mute);text-decoration:none;font-size:14px}nav a:hover{color:va
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 @media(max-width:760px){.grid2,.hero{grid-template-columns:1fr}.ladder{grid-template-columns:1fr 1fr}.ring{margin:0 auto}}
 .chip{display:inline-block;border-radius:99px;padding:0 9px;font-size:12.5px;font-weight:600;border:1px solid currentColor;white-space:nowrap}
-.Strong{color:var(--strong)}.Developing{color:var(--dev)}.Weak{color:var(--weak)}.Yes,.good{color:var(--strong)}.Partial{color:var(--dev)}.No,.bad{color:var(--weak)}.NA,.Noted{color:var(--na)}
+.Strong{color:var(--strong)}.Developing{color:var(--dev)}.Weak{color:var(--weak)}.Yes,.good{color:var(--strong)}.Partial{color:var(--dev)}.No,.bad{color:var(--weak)}.NA{color:var(--na)}
 svg .track{fill:var(--line)}svg .Strong{fill:var(--strong)}svg .Developing{fill:var(--dev)}svg .Weak{fill:var(--weak)}svg text{fill:var(--ink);font:13px system-ui,sans-serif}svg .m{fill:var(--mute)}
 .plan{counter-reset:p;list-style:none;padding:0;margin:12px 0}
 .plan>li{counter-increment:p;position:relative;padding-left:44px;margin:10px 0}
@@ -47,7 +46,7 @@ details.dom>summary{cursor:pointer;padding:12px 16px;font-weight:600;list-style:
 details.dom>summary::-webkit-details-marker{display:none}details.dom>summary::before{content:"\25B8";color:var(--mute)}details.dom[open]>summary::before{content:"\25BE"}
 details.dom .body{padding:0 16px 8px}
 .f{border-top:1px solid var(--line);padding:10px 0}.f h3{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:15px}
-.src{font-size:12px;color:var(--mute);font-weight:400}.ref{color:var(--mute);font-weight:400}
+.looks{font-size:13.5px;margin:4px 0}.src{font-size:12px;color:var(--mute);font-weight:400}.ref{color:var(--mute);font-weight:400}
 .f details summary{cursor:pointer;color:var(--accent);font-size:14px}
 .toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
 button,.btn{font:inherit;font-size:14px;padding:5px 14px;border:1px solid var(--line);border-radius:99px;background:var(--card);color:var(--ink);cursor:pointer}
@@ -57,6 +56,8 @@ button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--ac
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13.5px}
 th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--mute);font-weight:600;white-space:nowrap}table.sortable th{cursor:pointer}table.sortable th:hover{color:var(--accent)}
+.colfilters td{padding:4px 5px}.colfilters input,.colfilters select{font:inherit;width:100%;min-width:6.5em;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+.colfilters input[aria-invalid=true]{border-color:var(--weak)}.tabletools{margin:4px 0 6px}.clear{border:0;padding:0;background:none;color:var(--accent);text-decoration:underline;font-size:13px;margin-left:10px}
 td.n{white-space:nowrap;font-variant-numeric:tabular-nums}code{font-size:12.5px;background:var(--line);padding:1px 4px;border-radius:3px}a{color:var(--accent)}
 .note{color:var(--mute);font-size:13px}
 form.edit{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
@@ -68,7 +69,7 @@ footer{margin-top:40px;color:var(--mute);font-size:13px}
 @media print{
  @page{margin:14mm}
  body{background:#fff;color:#000;font-size:11pt}main{max-width:none;padding:0}
- nav,.noprint,.toolbar{display:none!important}
+ nav,.noprint,.toolbar,.colfilters{display:none!important}
  .card,.f,.disc,.plan>li,details.dom,tr,.step{break-inside:avoid}
  h2{break-after:avoid;margin-top:22px}
  #maturity,#tables{break-before:page}
@@ -90,11 +91,36 @@ $('table.sortable').forEach(t=>$('th',t).forEach((th,i)=>th.onclick=()=>{
  const tb=t.tBodies[0],val=r=>{const c=r.cells[i];return c.dataset.v!==undefined?c.dataset.v:c.textContent};
  [...tb.rows].sort((a,b)=>{const x=val(a),y=val(b),nx=parseFloat(x),ny=parseFloat(y);
   return (isNaN(nx)||isNaN(ny)?x.localeCompare(y):nx-ny)*dir}).forEach(r=>tb.appendChild(r))}));
+// Number filters: 42, >100, >=100, <30, <=30 or 10-50. Anything else is ignored and marked invalid.
+function range(s){
+ s=s.replace(/[ ,]/g,'');
+ let m=s.match(/^([0-9]+(?:[.][0-9]+)?)-([0-9]+(?:[.][0-9]+)?)$/);
+ if(m)return n=>n>=Math.min(m[1],m[2])&&n<=Math.max(m[1],m[2]);
+ m=s.match(/^(>=|<=|>|<|=)?([0-9]+(?:[.][0-9]+)?)$/);
+ if(!m)return null;
+ const v=+m[2];
+ return {'>':n=>n>v,'<':n=>n<v,'>=':n=>n>=v,'<=':n=>n<=v}[m[1]]||(n=>n===v)}
+$('.datatable').forEach(box=>{
+ const t=box.querySelector('table'),heads=t.tHead.rows[0].cells,controls=$('.colfilters input,.colfilters select',t);
+ const apply=()=>{
+  const tests=controls.map((c,i)=>{
+   const type=heads[i].dataset.type,want=c.value;
+   if(type==='choice')return want&&(s=>s===want);
+   if(type==='text')return want.trim()&&(s=>s.toLowerCase().includes(want.trim().toLowerCase()));
+   const ok=range(want);c.setAttribute('aria-invalid',!ok&&!!want.trim());
+   return ok&&(s=>ok(parseFloat(s.replace(/,/g,''))))});
+  const rows=[...t.tBodies[0].rows];
+  rows.forEach(r=>r.hidden=!tests.every((f,i)=>!f||f(r.cells[i].textContent)));
+  box.querySelector('.count').textContent=rows.filter(r=>!r.hidden).length+' of '+rows.length+' rows'};
+ controls.forEach(c=>c.oninput=apply);
+ box.querySelector('.clear').onclick=()=>{controls.forEach(c=>c.value='');apply()};
+ apply()});
 function save(name,mime,text){const a=document.createElement('a');a.href='data:'+mime+';charset=utf-8,'+encodeURIComponent(text);a.download=name;a.click()}
-const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';
+// A leading quote stops a spreadsheet from running a note as a formula.
+const q=v=>{let s=String(v==null?'':v);if(/^[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
 document.getElementById('dl-csv').onclick=()=>{
- const h=['Ref','Domain','Sub-area','Question','Answer','Status','Source','Score','Evidence','Notes'];
- save('findings.csv','text/csv',[h.map(q).join(',')].concat(R.findings.map(f=>[f.ref,f.domain,f.sub,f.question,f.answer,f.status,f.source,f.score,f.evidence,f.notes].map(q).join(','))).join('\\r\\n'))};
+ const h=['Ref','Domain','Sub-area','Capability question','What a "Yes" looks like','Answer','Score','Evidence / Notes','Priority'];
+ save('findings.csv','text/csv',[h.map(q).join(',')].concat(R.findings.map(f=>[f.ref,f.domain,f.sub,f.question,f.looks,f.answer,f.score,[f.evidence,f.notes].filter(x=>x).join(' '),''].map(q).join(','))).join('\\r\\n'))};
 document.getElementById('dl-json').onclick=()=>save('assessment.json','application/json',JSON.stringify(R,null,1));
 window.onbeforeprint=()=>$('details').forEach(d=>{d.dataset.o=d.open?'1':'';d.open=true});
 window.onafterprint=()=>$('details').forEach(d=>{d.open=d.dataset.o==='1'});
@@ -141,14 +167,17 @@ def chip(r):
     return f'<span class="chip {esc(cls or "")}">{esc(a or "")}</span>'
 
 
-def ring(score, rating):
+def ring(s):
+    """The arc is the health score; the number is the sheet's Code Trust Score."""
     r, c = 52, 2 * 3.14159 * 52
-    on = (score or 0) * c
-    colour = {"Strong": "strong", "Developing": "dev", "Provisional": "na"}.get(rating, "weak")
-    return (f'<svg class="ring" viewBox="0 0 132 132" role="img" aria-label="Code Trust Score {pct(score)}"><circle cx="66" cy="66" r="{r}" fill="none" stroke="var(--line)" stroke-width="12"/>'
+    on = (s["score"] or 0) * c
+    colour = {"Strong": "strong", "Developing": "dev", "Provisional": "na"}.get(s["rating"], "weak")
+    total = "n/a" if s["total_score"] is None else f"{s['total_score']:.2f}"
+    return (f'<svg class="ring" viewBox="0 0 132 132" role="img" aria-label="Code Trust Score {headline(s)}"><circle cx="66" cy="66" r="{r}" fill="none" stroke="var(--line)" stroke-width="12"/>'
             f'<circle cx="66" cy="66" r="{r}" fill="none" stroke="var(--{colour})" stroke-width="12" stroke-dasharray="{on:.1f} {c:.1f}" transform="rotate(-90 66 66)" stroke-linecap="round"/>'
-            f'<text x="66" y="74" text-anchor="middle" font-size="26" font-weight="700">{pct(score)}</text>'
-            + ('<text class="m" x="66" y="92" text-anchor="middle" font-size="12">provisional</text>' if rating == "Provisional" else "") + '</svg>')
+            f'<text x="66" y="70" text-anchor="middle" font-size="26" font-weight="700">{total}</text>'
+            f'<text class="m" x="66" y="90" text-anchor="middle" font-size="12">out of {s["out_of"]}</text>'
+            + ('<text class="m" x="66" y="104" text-anchor="middle" font-size="11">provisional</text>' if s["rating"] == "Provisional" else "") + '</svg>')
 
 
 def domain_bars(summary):
@@ -158,12 +187,25 @@ def domain_bars(summary):
         y = 8 + i * 40
         out.append(f'<text x="0" y="{y + 15}">{esc(name)}</text><rect class="track" x="210" y="{y + 3}" width="300" height="16" rx="8"/>')
         if dm["score"] is None:
-            out.append(f'<text class="m" x="218" y="{y + 16}" font-size="12">Not assessed from the API</text>')
+            out.append(f'<text class="m" x="218" y="{y + 16}" font-size="12">Not scored</text>')
         else:
             out.append(f'<rect class="{dm["rating"]}" x="210" y="{y + 3}" width="{max(dm["score"] * 300, 6):.0f}" height="16" rx="8"/>'
                        f'<text x="552" y="{y + 16}" text-anchor="end" font-weight="600">{pct(dm["score"])}</text><text class="m" x="560" y="{y + 16}" font-size="12">{dm["rating"]}</text>')
         out.append(f'<text class="m" x="0" y="{y + 31}" font-size="12">{dm["n"]} of {dm["total"]} questions scored</text>')
     return "".join(out) + "</svg>"
+
+
+def score_tables(summary):
+    """The sheet's summary: every domain, then every sub-area."""
+    cols = [("Points earned", "sum", "num"), ("Applicable", "n", "num"), ("Unanswered", "unanswered", "num"), ("Score", "score", "pct")]
+    tail = [("Rating", "rating", "choice"), ("Focus area", "focus", "choice")]
+
+    def row(x, **names):
+        return dict(x, rating=x["rating"] or "not scored", **names)
+    domains = [row(dm, domain=n) for n, dm in summary["domains"].items()]
+    subs = [row(x, domain=n, sub=s) for n, dm in summary["domains"].items() for s, x in dm["subs"].items()]
+    return (table("Domain scores", [("Domain", "domain", "text")] + cols + [("Band (1-5)", "band", "num")] + tail, domains)
+            + table("Sub-area scores", [("Domain", "domain", "choice"), ("Sub-area", "sub", "text")] + cols + tail, subs))
 
 
 def overview(customer, summary, facts, basics, notes=()):
@@ -176,11 +218,18 @@ def overview(customer, summary, facts, basics, notes=()):
     collected = dict(basics).get("Collected", "")
     badge = f"<span class='badge'>Maturity level {s['level']} · {esc(s['level_name'])}</span>"
     return (f"<header><h1>Code Trust Review</h1><p class='lead'>{esc(customer)}" + (f" · data collected {esc(collected[:10])}" if collected else "") + "</p></header>"
-            f"<section id='overview'><div class='card hero'><div class='headline'>{ring(s['score'], s['rating'])}<b>Code Trust Score</b></div><div>"
+            f"<section id='overview'><div class='card hero'><div class='headline'>{ring(s)}<b>Code Trust Score</b></div><div>"
             + (f"<ul class='means'>{lines}</ul>{badge}" if s.get("provisional") else f"{badge}<ul class='means'>{lines}</ul>") +
             "</div></div>"
-            "<div class='facts'>" + "".join(f"<div><b>{esc(v)}</b><span>{esc(k)}</span></div>" for k, v in tiles) + "</div>"
+            f"<p class='progress'><strong>{esc(progress(s))}</strong></p>"
+            + tile_row([("Health score", pct(s["score"])), ("Points earned", f"{s['points']:g}"), ("Questions applicable", f"{s['applicable']}"),
+                        (f"Unanswered (out of {s['total']})", f"{s['unanswered']}")])
+            + tile_row(tiles)
             + platform_notes_html(notes) + "</section>")
+
+
+def tile_row(tiles):
+    return "<div class='facts'>" + "".join(f"<div><b>{esc(v)}</b><span>{esc(k)}</span></div>" for k, v in tiles) + "</div>"
 
 
 def platform_notes_html(notes):
@@ -225,14 +274,10 @@ def editor(r, edit, discuss):
     if edit is None:
         return ""
     ref, entry = r["ref"], edit["overrides"].get(r["ref"]) or {}
-    value = lambda key: esc(str(entry.get(key) or ""))
-    if "T" in FLAGS[ref]:
-        control = f"<input name='answer' maxlength='300' placeholder='Short answer' value='{value('text')}' aria-label='Answer to {ref}'>"
-    else:
-        current = manual_answer(ref, entry.get("answer"))
-        options = "".join(f"<option{' selected' if o == current else ''}>{o}</option>" for o in ("Yes", "Partial", "No", "N/A"))
-        control = (f"<select name='answer' aria-label='Answer to {ref}'><option value=''>{'Skip' if discuss else 'Automatic'}</option>"
-                   f"{options}</select>")
+    current = manual_answer(ref, entry.get("answer"))
+    options = "".join(f"<option{' selected' if o == current else ''}>{o}</option>" for o in ("Yes", "Partial", "No", "N/A"))
+    control = (f"<select name='answer' aria-label='Answer to {ref}'><option value=''>{'Blank' if discuss else 'Automatic'}</option>"
+               f"{options}</select>")
     count = ""
     if ref in ("1.2", "1.3"):
         key, label = ("developers", "Number of developers") if ref == "1.2" else ("repos", "Number of repositories")
@@ -240,7 +285,7 @@ def editor(r, edit, discuss):
     changed = entry or (count and edit["developers" if ref == "1.2" else "repos"])
     reset = "<button type='button' data-reset>Reset to automatic</button>" if changed else ""
     form = (f"<form class='edit' data-ref='{ref}'>{count}{control}"
-            f"<input name='notes' maxlength='500' placeholder='Note (optional)' value='{value('notes')}' aria-label='Note for {ref}'>"
+            f"<input name='notes' maxlength='500' placeholder='{esc(NOTE_HINTS.get(ref, 'Note (optional)'))}' value='{esc(note_of(entry))}' aria-label='Note for {ref}'>"
             f"<button type='submit'>Save</button>{reset}<span class='err bad' role='alert'></span></form>")
     if discuss:
         return f"<div class='noprint'>{form}</div>"
@@ -252,15 +297,16 @@ def findings_html(rows, summary, edit=None):
          "<em>heuristic</em> is inferred, <em>provided</em> is what you told us, <em>override</em> was set by hand in answers.toml.</p>"
          "<div class='toolbar filters noprint'><button class='on' data-f='all'>All</button><button data-f='attn'>Needs attention</button><button data-f='pass'>Passed</button></div>"]
     for name, dm in summary["domains"].items():
-        mine = [r for r in rows if r["domain"] == name and r["status"] != "discuss"]
-        head = (f"<span class='chip {dm['rating']}'>{dm['rating']} {pct(dm['score'])}</span>" if dm["score"] is not None else "<span class='chip NA'>Not assessed from the API</span>")
+        mine = [r for r in rows if r["domain"] == name and r["status"] != "unanswered"]
+        head = (f"<span class='chip {dm['rating']}'>{dm['rating']} {pct(dm['score'])}</span>" if dm["score"] is not None else "<span class='chip NA'>Not scored</span>")
         o.append(f"<details class='dom' open><summary>{esc(name)} {head}<span class='src'>{dm['n']} of {dm['total']} scored</span></summary><div class='body'>")
         if not mine:
-            o.append("<p class='note'>No question in this domain could be answered from the API. See Worth discussing.</p>")
+            o.append("<p class='note'>No question in this domain is answered yet. See Still to answer.</p>")
         for r in mine:
-            st = "noted" if r["status"] == "noted" else "attn" if r["status"] == "scored" and r["score"] < 1 else "pass"
+            st = "attn" if r["status"] == "scored" and r["score"] < 1 else "pass"
             gate = f" <span class='src'>maturity check for level {r['gate']}</span>" if r["gate"] else ""
-            body = f"<p class='ev'>{' · '.join(esc(x) for x in (r['evidence'], r['notes']) if x)}</p>"
+            body = (f"<p class='looks'><strong>What a Yes looks like:</strong> {esc(r['looks'])}</p>"
+                    f"<p class='ev'>{' · '.join(esc(x) for x in (r['evidence'], r['notes']) if x)}</p>")
             if r["advice"]:
                 link = f" <a href='{esc(r['link'])}' target='_blank' rel='noopener'>Documentation</a>" if r["link"] else ""
                 body += f"<details><summary>What to do</summary><div class='adv'>{adv(r['advice'])}{link}</div></details>"
@@ -272,47 +318,70 @@ def findings_html(rows, summary, edit=None):
 
 
 def discuss_html(rows, edit=None):
-    items = [r for r in rows if r["status"] == "discuss"]
-    o = ["<section id='discuss'><h2>Worth discussing</h2><p class='lead'>Nothing in the SonarQube API can answer these honestly, so they are not part of the score. "
-         "They are good questions for your team and your Sonar advisor.</p>"]
+    items = [r for r in rows if r["status"] == "unanswered"]
+    o = ["<section id='discuss'><h2>Still to answer</h2><p class='lead'>Blank questions are not part of the score, and the score is final only when none are left. "
+         "The SonarQube API cannot answer these honestly: they are questions for your team and your Sonar advisor.</p>"]
     for r in items:
         seen = esc(r["evidence"]) or "Nothing in the configuration points either way."
         o.append(f"<div class='card disc' id='q-{r['ref']}'><h3><span class='ref'>{esc(r['ref'])}</span> {esc(r['title'])} <span class='src'>{esc(r['domain'])}</span></h3><dl><dt>Question to raise</dt><dd>{esc(r['question'])}</dd>"
+                 f"<dt>What a Yes looks like</dt><dd>{esc(r['looks'])}</dd>"
                  f"<dt>What we saw</dt><dd>{seen}{' · ' + esc(r['notes']) if r['notes'] else ''}</dd>"
                  f"<dt>Why it matters</dt><dd class='adv'>{md(r['why']) if r['why'] else 'Worth a short conversation.'}</dd></dl>"
                  f"{editor(r, edit, True)}</div>")
     if not items:
-        o.append("<p class='note'>Every question could be answered from the API.</p>")
+        o.append("<p class='note'>Every question is answered.</p>")
     return "".join(o) + "</section>"
 
 
+def column_filter(title, header, kind, shown):
+    """The filter control of one column; a choice column lists the values present."""
+    attrs = f"aria-label='Filter {esc(title)} by {esc(header)}' autocomplete='off'"
+    if kind == "choice":
+        options = "".join(f"<option value='{esc(v)}'>{esc(v)}</option>" for v in sorted(set(shown)))
+        return f"<select {attrs}><option value=''>All</option>{options}</select>"
+    hint = ">9, <9, 1-9" if kind == "num" else "contains"
+    return f"<input type='text' {attrs} placeholder='{esc(hint)}'>"
+
+
 def table(title, cols, rows, note=""):
-    """cols: (header, key, kind). Cells carry data-v for sorting."""
-    head = "".join(f"<th scope='col'>{esc(h)}</th>" for h, _k, _t in cols)
-    body = []
+    """cols: (header, key, kind), kind being text, choice or num. Cells carry data-v for sorting."""
+    cells = []
     for r in rows:
-        tds = []
+        line = []
         for _h, k, t in cols:
             v = r.get(k)
-            shown = "–" if v is None else (f"{v:,}" if t == "num" and isinstance(v, int) else "yes" if v is True else "no" if v is False else str(v))
+            line.append("–" if v is None or v == "" else pct(v) if t == "pct" else f"{v:g}" if t == "num" and isinstance(v, float) else (f"{v:,}" if t == "num" and isinstance(v, int) else "yes" if v is True else "no" if v is False else str(v)))
+        cells.append(line)
+    kinds = ["num" if t == "pct" else t for _h, _k, t in cols]
+    head = "".join(f"<th scope='col' data-type='{kind}'>{esc(h)}</th>" for (h, _k, _t), kind in zip(cols, kinds))
+    filters = "".join(f"<td>{column_filter(title, h, kind, [line[i] for line in cells])}</td>" for i, ((h, _k, _t), kind) in enumerate(zip(cols, kinds)))
+    body = []
+    for r, line in zip(rows, cells):
+        tds = []
+        for (_h, k, _t), t, shown in zip(cols, kinds, line):
+            v = r.get(k)
             tds.append(f"<td class='{'n' if t == 'num' else ''}' data-v='{esc(str(v if v is not None else -1))}'>{esc(shown)}</td>")
         body.append("<tr>" + "".join(tds) + "</tr>")
-    return (f"<h3 style='margin-top:22px'>{esc(title)}</h3>" + (f"<p class='note'>{esc(note)}</p>" if note else "")
-            + f"<div class='card scroll'><table class='sortable'><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table></div>")
+    return (f"<div class='datatable'><h3 style='margin-top:22px'>{esc(title)}</h3>" + (f"<p class='note'>{esc(note)}</p>" if note else "")
+            + f"<div class='note tabletools'><span class='count' role='status'>{len(rows)} of {len(rows)} rows</span>"
+            + f"<button type='button' class='clear noprint' aria-label='Clear filters for {esc(title)}'>Clear filters</button></div>"
+            + f"<div class='card scroll'><table class='sortable'><thead><tr>{head}</tr><tr class='colfilters'>{filters}</tr></thead>"
+            + f"<tbody>{''.join(body)}</tbody></table></div></div>")
 
 
 def tables_html(t):
     cap = 200
     pr = t["projects"]
-    o = ["<section id='tables'><h2>Data views</h2><p class='lead'>Click a column heading to sort.</p>",
-         table("Projects", [("Project", "key", "s"), ("Name", "name", "s"), ("Lines of code", "loc", "num"), ("Days since analysis", "days", "num"),
-                            ("Stale (over 4 weeks)", "stale", "s"), ("Gate result", "gate", "s"), ("Quality gate", "gateName", "s")], pr[:cap],
-               f"Largest {cap} of {len(pr)} projects shown." if len(pr) > cap else f"{len(pr)} projects."),
-         table("Quality gates", [("Gate", "name", "s"), ("Type", "kind", "s"), ("Default", "default", "s"), ("Conditions", "conditions", "num"),
-                                 ("Projects", "projects", "num"), ("Clean as You Code", "cayc", "s")], t["gates"],
+    o = ["<section id='tables'><h2>Data views</h2><p class='lead'>Click a column heading to sort. Filter with the boxes under the headings; "
+         "filters on one table combine. Number columns accept 42, &gt;100, &lt;30 or 10-50.</p>",
+         table("Projects", [("Project", "key", "text"), ("Name", "name", "text"), ("Lines of code", "loc", "num"), ("Days since analysis", "days", "num"),
+                            ("Stale (over 4 weeks)", "stale", "choice"), ("Gate result", "gate", "choice"), ("Quality gate", "gateName", "choice")], pr[:cap],
+               f"Largest {cap} of {len(pr)} projects shown; filters search these {cap} only." if len(pr) > cap else f"{len(pr)} projects."),
+         table("Quality gates", [("Gate", "name", "text"), ("Type", "kind", "choice"), ("Default", "default", "choice"), ("Conditions", "conditions", "num"),
+                                 ("Projects", "projects", "num"), ("Clean as You Code", "cayc", "choice")], t["gates"],
                "Clean as You Code is shown as 'built-in, unused' for built-in gates no project uses: that status says nothing about your setup."),
-         table("Quality profiles", [("Profile", "name", "s"), ("Language", "language", "s"), ("Type", "kind", "s"), ("Default", "default", "s"),
-                                    ("Projects", "projects", "num"), ("Inherits", "inherits", "s"), ("Sonar way rules missing", "missing", "num")], t["profiles"]),
+         table("Quality profiles", [("Profile", "name", "text"), ("Language", "language", "choice"), ("Type", "kind", "choice"), ("Default", "default", "choice"),
+                                    ("Projects", "projects", "num"), ("Inherits", "inherits", "choice"), ("Sonar way rules missing", "missing", "num")], t["profiles"]),
          "</section>"]
     return "".join(o)
 
@@ -328,16 +397,16 @@ def render(rows, summary, basics, customer, tables=None, facts=None, generated="
     plan = action_plan(rows, summary)
     data = json.dumps(dict(results(customer, rows, summary, facts, plan, generated), platformNotes=list(notes)), default=list).replace("<", "\\u003c")
     nav = "".join(f"<a href='#{i}'>{t}</a>" for i, t in (("overview", "Overview"), ("maturity", "Maturity"), ("domains", "Domains"), ("plan", "Action plan"),
-                                                       ("findings", "Findings"), ("discuss", "Worth discussing"), ("tables", "Data")))
+                                                       ("findings", "Findings"), ("discuss", "Still to answer"), ("tables", "Data")))
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>Code Trust Review – {esc(customer)}</title><style>{CSS}</style></head><body><main>"
             + overview(customer, summary, facts, basics, notes)
             + f"<nav class='noprint'>{nav}</nav>"
             + maturity(summary)
-            + f"<section id='domains'><h2>Score by domain</h2><p class='lead'>Strong is 80% or more, Developing 50% or more, otherwise Weak.</p><div class='card'>{domain_bars(summary)}</div></section>"
+            + f"<section id='domains'><h2>Score by domain</h2><p class='lead'>Domain score = points earned / questions applicable. Strong is 80% or more, Developing 50% or more, otherwise Weak; below 60% is a focus area. The Code Trust Score is the sum of the domain scores.</p><div class='card'>{domain_bars(summary)}</div>{score_tables(summary)}</section>"
             + plan_html(plan) + findings_html(rows, summary, edit) + discuss_html(rows, edit) + tables_html(tables) + basics_html(basics)
             + "<div class='toolbar noprint'><button id='dl-csv'>Download findings (CSV)</button><button id='dl-json'>Download full results (JSON)</button><button onclick='window.print()'>Print or save as PDF</button></div>"
-            + f"<footer>Generated from the SonarQube Web API. Scores count only answered questions ({summary['answered']} of {summary['total']})."
+            + f"<footer>Generated from the SonarQube Web API. Scores count only applicable answers ({summary['applicable']} of {summary['total']}; {summary['unanswered']} unanswered)."
             + ("" if edit else " To update answers, run <code>python3 review.py</code> and choose Open a previous review.") + "</footer>"
             + f"<script type='application/json' id='results'>{data}</script><script>{JS}</script>"
             + (f"<div id='toast' class='card' role='status' data-folder='{esc(edit['folder'])}' hidden></div><script>{EDIT_JS}</script>" if edit else "")

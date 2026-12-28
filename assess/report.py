@@ -34,7 +34,7 @@ def load_advice(path):
 
 
 def load_why(path):
-    """ref -> neutral 'why it matters' text for questions listed under Worth discussing."""
+    """ref -> neutral 'why it matters' text for questions listed under Still to answer."""
     return {k: v["why"] for k, v in parse_advice(path).items()}
 
 
@@ -109,71 +109,104 @@ def first_link(text):
     return m.group(1) if m else None
 
 
+def note_of(entry):
+    """The note of an answers.toml block. Older versions stored free-text answers as "text": keep them as notes."""
+    return " · ".join(x for x in (str(entry.get(k) or "").strip() for k in ("text", "notes")) if x)
+
+
+def band(score):
+    """The sheet's domain band, 1 to 5."""
+    return None if score is None else 1 if score < 0.2 else 2 if score < 0.4 else 3 if score < 0.6 else 4 if score < 0.8 else 5
+
+
+def focus(score):
+    return None if score is None else "Yes – prioritise" if score < 0.6 else "No"
+
+
 def build_rows(auto, manual, advice, why=None, titles=None):
-    """One row per question. status: scored, na, noted (a free-text answer: shown, not scored), or discuss
-    (no answer, so it is not in the score). manual is answers.toml: entries the app wrote carry source = "provided",
-    hand-written ones are shown as "override"."""
+    """One row per question. status: scored, na, or unanswered (blank, so not in the score).
+    manual is answers.toml: entries the app wrote carry source = "provided", hand-written ones are shown as "override"."""
     rows = []
-    for ref, domain, sub, question, flags in QUESTIONS:
+    for ref, domain, sub, question, flags, looks in QUESTIONS:
         fl = flags.split()
         answer, evidence = auto.get(ref, (None, ""))
         source = "heuristic" if "H" in fl else "auto"
         man = manual.get(ref) or {}
         if not isinstance(man, dict):
             raise ValueError(f'[{ref}]: expected a block with answer = "...", got {man!r}')
-        notes = str(man.get("notes") or "").strip()
+        notes = note_of(man)
         given = manual_answer(ref, man.get("answer"))
-        said = str(man.get("text") or "").strip() if "T" in fl else ""
-        by = "provided" if man.get("source") == "provided" else "override"
         if given:
-            answer, source = given, by
-        elif said:
-            answer, source, notes = "Noted", by, " · ".join(x for x in (said, notes) if x)
+            answer, source = given, "provided" if man.get("source") == "provided" else "override"
         reverse = "R" in fl
         score = None
         if answer in VALUE:
             score = 1 - VALUE[answer] if reverse else VALUE[answer]
-        status = "scored" if score is not None else "na" if answer == "N/A" else "noted" if answer == "Noted" else "discuss"
-        if status == "discuss":
+        status = "scored" if score is not None else "na" if answer == "N/A" else "unanswered"
+        if status == "unanswered":
             source = "not visible"
         gate = next((f for f in fl if f.startswith("G")), None)
         text = advice.get(ref, "")
         rows.append({"ref": ref, "domain": domain, "sub": sub, "question": question, "answer": answer,
                      "evidence": evidence, "notes": notes, "source": source, "reverse": reverse, "score": score,
-                     "status": status, "gate": int(gate[1]) if gate else None, "link": first_link(text),
+                     "status": status, "looks": looks, "gate": int(gate[1]) if gate else None, "link": first_link(text),
                      "advice": text if score is not None and score < 1 else "",
                      "title": (titles or {}).get(ref) or question,
-                     "why": (why or {}).get(ref, "") if status == "discuss" else ""})
+                     "why": (why or {}).get(ref, "") if status == "unanswered" else ""})
     return rows
 
 
-def summarise(rows, analysed=None):
-    """analysed = number of projects with at least one analysis (None when the project list is unknown)."""
-    scored = [r for r in rows if r["status"] == "scored"]
-    domains = OrderedDict()
+def tally(rows):
+    """One domain or sub-area, scored as the sheet does: earned / applicable."""
+    scored = [r["score"] for r in rows if r["status"] == "scored"]
+    score = sum(scored) / len(scored) if scored else None
+    return {"sum": sum(scored), "n": len(scored), "total": len(rows), "unanswered": sum(r["status"] == "unanswered" for r in rows),
+            "score": score, "rating": rating(score), "band": band(score), "focus": focus(score)}
+
+
+def grouped(rows, key):
+    out = OrderedDict()
     for r in rows:
-        dm = domains.setdefault(r["domain"], {"sum": 0.0, "n": 0, "total": 0, "discuss": 0})
-        dm["total"] += 1
-        if r["status"] == "scored":
-            dm["sum"] += r["score"]
-            dm["n"] += 1
-        elif r["status"] == "discuss":
-            dm["discuss"] += 1
-    for dm in domains.values():
-        dm["score"] = dm["sum"] / dm["n"] if dm["n"] else None
-        dm["rating"] = rating(dm["score"])
+        out.setdefault(r[key], []).append(r)
+    return out
+
+
+def summarise(rows, analysed=None):
+    """analysed = number of projects with at least one analysis (None when the project list is unknown).
+    total_score is the sheet's Code Trust Score (sum of the domain scores, out of out_of); score is the health score."""
+    domains = OrderedDict()
+    for name, mine in grouped(rows, "domain").items():
+        domains[name] = dict(tally(mine), subs=OrderedDict((s, tally(x)) for s, x in grouped(mine, "sub").items()))
+    in_scope = [d["score"] for d in domains.values() if d["score"] is not None]
+    total_score, out_of = sum(in_scope), len(in_scope)
+    score = total_score / out_of if out_of else None
     level, blocked = 2, None
     for r in sorted((r for r in rows if r["gate"]), key=lambda r: r["gate"]):
         if r["score"] == 1 and blocked is None:
             level = r["gate"]
         elif blocked is None:
             blocked = r
-    score = sum(r["score"] for r in scored) / len(scored) if scored else None
+    scored = [r for r in rows if r["status"] == "scored"]
+    unanswered = sum(r["status"] == "unanswered" for r in rows)
     provisional = score is not None and analysed is not None and analysed < MIN_ANALYSED
-    return {"score": score, "rating": "Provisional" if provisional else rating(score), "provisional": provisional, "analysed": analysed, "answered": len(scored), "provided": sum(1 for r in scored if r["source"] == "provided"), "discuss": sum(1 for r in rows if r["status"] == "discuss"),
-            "na": sum(1 for r in rows if r["status"] == "na"), "total": len(rows), "domains": domains,
+    return {"score": score, "total_score": total_score if out_of else None, "out_of": out_of,
+            "points": sum(r["score"] for r in scored), "applicable": len(scored),
+            "answered": len(rows) - unanswered, "unanswered": unanswered,
+            "na": sum(r["status"] == "na" for r in rows), "total": len(rows),
+            "provided": sum(r["source"] == "provided" for r in scored),
+            "rating": "Provisional" if provisional else rating(score), "provisional": provisional, "analysed": analysed, "domains": domains,
             "level": level, "level_name": LEVELS.get(level, ""), "next_level": blocked["gate"] if blocked else None,
             "next_name": LEVELS.get(blocked["gate"], "") if blocked else "", "blocked": blocked}
+
+
+def headline(s):
+    """'5.42 / 8', the way the sheet states the Code Trust Score."""
+    return "n/a" if s["total_score"] is None else f"{s['total_score']:.2f} / {s['out_of']}"
+
+
+def progress(s):
+    final = "the score is final." if not s["unanswered"] else "the score is final when all are answered."
+    return f"{s['answered']} of {s['total']} questions answered; {final}"
 
 
 def action_plan(rows, summary, limit=8):
@@ -202,13 +235,13 @@ def meaning(summary):
     s = summary
     if s["score"] is None:
         return ["Nothing could be scored from the API with this token.", "Use an administrator token to read permissions, users and settings.", ""]
-    first = f"Code Trust Score {round(s['score'] * 100)}% ({s['rating'].lower()}), based on {s['answered']} of {s['total']} questions answered from your configuration" + (" and the details you provided." if s.get("provided") else ".")
+    first = f"Code Trust Score {headline(s)} (health score {round(s['score'] * 100)}%, {(s['rating'] or '').lower()}). {progress(s)}"
     lead = []
     if s.get("provisional"):
         n = s["analysed"]
         lead = ["Analysis has not started: no project has been analysed yet." if n == 0 else
                 f"Analysis is too thin to judge: only {n} project(s) analysed (at least {MIN_ANALYSED} are needed for a meaningful read).",
-                f"Provisional Code Trust Score {round(s['score'] * 100)}% on {s['answered']} of {s['total']} questions. It reflects configuration and defaults, not how the tool is used. Do not read it as maturity."]
+                f"Provisional Code Trust Score {headline(s)}. {progress(s)} It reflects configuration and defaults, not how the tool is used. Do not read it as maturity."]
         first = None
     scored = [(n, d) for n, d in s["domains"].items() if d["score"] is not None]
     best, worst = max(scored, key=lambda x: x[1]["score"]), min(scored, key=lambda x: x[1]["score"])
@@ -257,12 +290,17 @@ def build_tables(d, now):
 
 def results(customer, rows, summary, facts, plan, generated):
     """Everything the dashboard shows, as plain data (embedded in the page and exportable)."""
+    def scores(x):
+        return {"score": x["score"], "rating": x["rating"] or "not scored", "band": x["band"], "focus": x["focus"],
+                "points": x["sum"], "scored": x["n"], "total": x["total"], "unanswered": x["unanswered"]}
     return {"customer": customer, "generated": generated, "facts": facts,
-            "summary": {"score": summary["score"], "rating": summary["rating"], "level": summary["level"],
-                        "levelName": summary["level_name"], "nextLevel": summary["next_level"], "scored": summary["answered"],
-                        "notScored": summary["discuss"], "notApplicable": summary["na"], "total": summary["total"],
+            "summary": {"codeTrustScore": summary["total_score"], "outOf": summary["out_of"], "healthScore": summary["score"],
+                        "score": summary["score"], "rating": summary["rating"], "level": summary["level"],
+                        "levelName": summary["level_name"], "nextLevel": summary["next_level"], "points": summary["points"],
+                        "scored": summary["applicable"], "answered": summary["answered"], "unanswered": summary["unanswered"],
+                        "notApplicable": summary["na"], "total": summary["total"],
                         "blocker": summary["blocked"]["ref"] if summary["blocked"] else None,
-                        "domains": [{"name": n, "score": dm["score"], "rating": dm["rating"], "scored": dm["n"], "total": dm["total"]}
+                        "domains": [dict(name=n, **scores(dm), subAreas=[dict(name=s, **scores(x)) for s, x in dm["subs"].items()])
                                     for n, dm in summary["domains"].items()]},
             "actionPlan": plan,
-            "findings": [{k: r[k] for k in ("ref", "domain", "sub", "title", "question", "answer", "status", "score", "source", "evidence", "notes", "advice", "why", "link", "gate")} for r in rows]}
+            "findings": [{k: r[k] for k in ("ref", "domain", "sub", "title", "question", "looks", "answer", "status", "score", "source", "evidence", "notes", "advice", "why", "link", "gate")} for r in rows]}

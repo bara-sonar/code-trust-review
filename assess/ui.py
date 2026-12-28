@@ -20,6 +20,7 @@ from .checks import NO_SIGNAL, QUESTIONS
 from .client import Cancelled, connect, parse_address, unreachable
 from .pipeline import (ADVICE, ROOT, build_report, folder_name, load_overrides, merge_answers, save_collection, save_data,
                        save_overrides, write_report)
+from .report import headline
 from .ui_page import SETUP_PAGE, report_bar
 
 PORT = 8765
@@ -29,7 +30,7 @@ ORG_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 TOKEN = re.compile(r"[\x21-\x7e]{1,512}")
 CHECK_TIMEOUT = 15
 CHOICES = ("Yes", "Partial", "No", "N/A")
-TEXT_LIMIT, NOTE_LIMIT = 300, 500
+ANSWER_LIMIT, NOTE_LIMIT = 10, 500
 FLAGS = {q[0]: q[4].split() for q in QUESTIONS}
 COUNTS = {"1.2": ("developers", "Number of developers"), "1.3": ("repos", "Number of repositories")}
 # (start of the collect() log message, label shown on the progress screen)
@@ -76,17 +77,14 @@ def answer_entry(ref, entry):
     if not isinstance(entry, dict) or not set(entry) <= {"answer", "notes"}:
         raise Problem(f"The answer to {ref} is not valid.")
     clean = {}
-    for key, limit in (("answer", TEXT_LIMIT), ("notes", NOTE_LIMIT)):
+    for key, limit in (("answer", ANSWER_LIMIT), ("notes", NOTE_LIMIT)):
         value = entry.get(key, "")
         if not isinstance(value, str) or len(value) > limit or any("\ud800" <= c <= "\udfff" for c in value):
             raise Problem(f"The {'answer' if key == 'answer' else 'note'} to {ref} is not valid (at most {limit} characters).")
         if value.strip():
             clean[key] = value.strip()
-    if "answer" in clean:
-        if "T" in FLAGS[ref]:
-            clean = {"text" if k == "answer" else k: v for k, v in clean.items()}
-        elif clean["answer"] not in CHOICES:
-            raise Problem(f"The answer to {ref} must be Yes, Partial, No, N/A or blank.")
+    if "answer" in clean and clean["answer"] not in CHOICES:
+        raise Problem(f"The answer to {ref} must be Yes, Partial, No, N/A or blank.")
     return {**clean, "source": "provided"} if clean else {}
 
 
@@ -187,7 +185,7 @@ def check_connection(form):
 
 
 def change_text(before, after):
-    old, new = ("n/a" if s["score"] is None else f"{round(s['score'] * 100)}%" for s in (before, after))
+    old, new = headline(before), headline(after)
     text = f"Updated: score {old} → {new}" if old != new else f"Updated: score unchanged at {new}"
     if before["level"] != after["level"]:
         text += f", maturity level {before['level']} → {after['level']}"

@@ -316,9 +316,9 @@ class AiAndSca(unittest.TestCase):
         self.assertEqual(got(data(gates=[gate("g", default=True, isAiCodeSupported=True)]), "7.5")[0], "Yes")
         self.assertEqual(got(data(projects=[dict(project("a"), containsAiCode=True)]), "7.1")[0], "Yes")
 
-    def test_no_signal_means_unused_awareness_but_unknown_usage(self):
+    def test_no_signal_leaves_awareness_and_usage_unanswered(self):
         d = data(settings={}, gates=[gate("g", default=True)])
-        self.assertEqual(got(d, "7.5")[0], "No")
+        self.assertIsNone(got(d, "7.5")[0])  # features off is not evidence the customer is unaware
         self.assertIsNone(got(d, "7.1")[0])
 
     def test_community_has_no_ai_features(self):
@@ -329,7 +329,7 @@ class AiAndSca(unittest.TestCase):
         self.assertIsNone(got(data(features=[]), "8.1")[0])
 
     def test_interview_only_questions_never_get_an_answer(self):
-        for ref in ("7.2", "7.3", "7.4", "7.6", "8.2", "8.3", "8.4", "8.5", "8.6"):
+        for ref in ("7.2", "7.3", "7.4", "7.6", "8.2", "8.3", "8.4"):
             self.assertIsNone(got(data(), ref)[0], ref)
 
 

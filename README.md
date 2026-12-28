@@ -2,7 +2,11 @@
 
 Code Trust Review pulls configuration from a SonarQube Server or SonarQube Cloud instance through the Web API,
 answers the review questions the API can answer, and writes a customer-ready dashboard and report with a
-Code Trust Score, a maturity level and an action plan. No manual step is needed: one command gives a complete result.
+Code Trust Score, a maturity level and an action plan. One command gives a report; what the API cannot see is listed under
+**Still to answer**, and the score is final once all 56 questions are answered.
+
+The questions, sub-areas, "What a Yes looks like" texts and scoring follow the team's **Sonar Code Trust Review** sheet.
+`assess/sheet.psv` is its Review tab, verbatim: change wording there.
 
 Needs Python 3.11 or newer. No packages to install.
 
@@ -32,9 +36,8 @@ report say so. An untrusted certificate never falls back to http. An address wit
 Optional. These help tailor the report: the SonarQube API cannot see them.
 
 - **Number of developers** (scores 1.2) and **number of repositories in your DevOps platform** (scores 1.3).
-- The questions the API can never answer, grouped by domain: 2.8, 7.2, 7.3, 7.4, 7.6 and 8.2 to 8.6, each with an optional note.
-  A Yes / Partial / No / N/A answer is scored and marked "provided". The "which" and "how" questions (2.8, 7.2, 7.3, 8.3, 8.5, 8.6) take a short
-  text answer, which is shown in the findings but not scored. Anything left blank stays under **Worth discussing**.
+- The questions the API can never answer, grouped by domain: 2.8, 7.2, 7.3, 7.4, 7.6 and 8.2 to 8.4, each with what a Yes looks like
+  and an optional note. A Yes / Partial / No / N/A answer is scored and marked "provided". Anything left blank stays under **Still to answer**.
 - **Performance: projects to examine in depth** (default 30). The tool reads every project, and runs a deeper check on the most recently
   analysed ones (branches, pull requests, gate enforcement, New Code); more takes longer on large instances.
 
@@ -45,8 +48,8 @@ The report opens in the browser when the run finishes; the files are also saved 
 
 ### Change answers in the report
 
-In the report the app shows you, every **Worth discussing** item has an answer control (Yes / Partial / No / N/A, or a short text for the
-"which" and "how" questions, plus a note), and every finding has **Correct this answer**. 1.2 and 1.3 also take the number of developers and
+In the report the app shows you, every **Still to answer** item has an answer control (Yes / Partial / No / N/A, plus a note),
+and every finding has **Correct this answer**. 1.2 and 1.3 also take the number of developers and
 repositories. **Save** stores the answer in `answers.toml`, scores the saved data again without contacting SonarQube, rewrites `report.html`,
 `answers.csv` and the exports, and reloads the page. **Reset to automatic** removes your answer.
 
@@ -89,17 +92,28 @@ Output lands in `out/<customer>/`:
 | File | What it is |
 |---|---|
 | `report.html` | The dashboard: one self-contained file (no scripts or fonts from the internet). Open it in a browser, or print it to PDF. |
-| `answers.csv` | Every question in order with answer, source and evidence, for a spreadsheet. |
+| `answers.csv` | The columns of the sheet's Review tab, one row per question (see below). |
 | `data.json` | Raw collected data, so you can re-score without calling the customer's server again. |
 | `answers.toml` | An optional override file (see below). Created as a short commented example. |
 
-The dashboard itself can also export the findings as CSV and the full results as JSON (buttons at the bottom).
+The dashboard itself can also export the findings as CSV (same columns) and the full results as JSON (buttons at the bottom).
+
+### Pasting into the team sheet
+
+The CSV columns are Ref, Domain, Sub-area, Capability question, What a "Yes" looks like, Answer, Score, Evidence / Notes, Priority,
+one row per question in sheet order, so **Answer** and **Evidence / Notes** can be pasted straight into the Review tab. Priority is left blank.
+A note starting with `=`, `+`, `-` or `@` gets a leading `'` so a spreadsheet does not run it as a formula.
+
+**Totals can differ:** the sheet's own Score formula does not invert the five reverse-scored questions (3.5, 3.6, 3.7, 5.1, 5.8), so the
+sheet's total can differ from the tool's for those rows. The answers mean the same in both (No = full marks).
 
 ## What the dashboard shows
 
-Overview (score, maturity level, what it means), maturity ladder with the exact blocker for the next level, score by domain
-(Strong 80% or more, Developing 50% or more, Weak below), a ranked action plan (maturity blockers first, then weak domains, then the biggest
-gaps), findings by domain (collapsible, filterable), **Worth discussing**, sortable tables of projects, gates and profiles and instance details.
+Overview (Code Trust Score, health score, points, questions applicable and unanswered, maturity level), maturity ladder with the exact
+blocker for the next level, domain and sub-area scores, a ranked action plan (maturity blockers first, then weak domains, then the biggest
+gaps), findings by domain (collapsible, filterable), **Still to answer**, tables of scores, projects, gates and profiles, and instance details.
+Every table sorts by clicking a heading and has a filter per column (text contains, a list of values, or numbers such as `>100`, `<30`, `10-50`).
+Printing hides the filter boxes and keeps the rows as filtered; the "N of M rows" line shows when some are hidden.
 When SonarQube is reached over plain http, a **Platform notes** block on the overview says so and links to the TLS setup guide
 (it is not a question and does not change any score). A print stylesheet gives a clean multi-page PDF.
 
@@ -111,12 +125,18 @@ Answers come from the API. Nothing has to be filled in.
 - **heuristic**: inferred from a signal (thresholds are in `assess/checks.py`); the evidence says what was used.
 - **provided**: entered under Additional details or in the report.
 - **override**: set by hand in the optional `answers.toml`.
-- **Worth discussing**: the API holds no honest signal (for example which AI tools a team uses, or who owns security decisions),
-  or the token could not read it. These questions are **not part of the score**. Each is shown with the question to raise, what the tool saw,
-  and why it matters (the text comes from `advice.md`). A domain where nothing could be scored shows "Not assessed from the API", never 0%.
+- **Still to answer**: the API holds no honest signal (for example which AI tools a team uses, or who owns security decisions),
+  or the token could not read it. Blank questions are **not part of the score**. Each is shown with the question to raise, what a Yes looks like,
+  what the tool saw, and why it matters (the text comes from `advice.md`).
 
-Scoring: Yes = 1, Partial = 0.5, No = 0, N/A excluded, reverse-scored questions inverted. The score, domain scores and level use only
-scored questions, and the dashboard states how many were scored per domain.
+Scoring, as in the sheet:
+
+- Yes = 1, Partial = 0.5, No = 0; N/A and blank are excluded. Reverse-scored questions (3.5, 3.6, 3.7, 5.1, 5.8) are inverted.
+- Domain and sub-area score = points earned / questions applicable. Strong 80% or more, Developing 50% or more, otherwise Weak;
+  "not scored" when nothing is applicable. Band 1 to 5 in steps of 20%. Focus area below 60%.
+- **Code Trust Score** = the sum of the domain scores, out of the number of domains with at least one applicable question (for example 5.42 / 8).
+  **Health score** = that total divided by the domains in scope.
+- With fewer than three analysed projects the overall rating reads "Provisional".
 
 Maturity: start at level 2, then 1.4 passes to level 3, 1.7 to level 4 and 1.9 to level 5, strictly in that order. The dashboard names the
 check that blocks the next level, the evidence, and what to do. If a gate question cannot be assessed it blocks and says so.
@@ -134,7 +154,7 @@ Signals worth knowing about:
 ## Optional overrides
 
 If the team knows better than the data, add a block to `out/<customer>/answers.toml` (the generated file shows the format),
-then rebuild with `python review.py --customer "Acme" --offline`. Blocks written by the app carry `source = "provided"` (free-text answers are stored as `text`), and saving from the app rewrites the file, so comments in it are not kept. An override always wins and is marked "override". It can also answer a "Worth discussing" question, which then enters the score.
+then rebuild with `python review.py --customer "Acme" --offline`. Blocks written by the app carry `source = "provided"`, and saving from the app rewrites the file, so comments in it are not kept. An override always wins and is marked "override". It can also answer a "Still to answer" question, which then enters the score.
 
 ## Tests
 
@@ -150,7 +170,7 @@ coverage report
 ## Changing the advice
 
 All advice text is in `advice.md`, one `## <ref>` section per question. Edit it, then rebuild with `--offline`.
-The first docs.sonarsource.com link in a section becomes its Documentation link. For "Worth discussing" questions the section is the "why it matters" text.
+The first docs.sonarsource.com link in a section becomes its Documentation link. For "Still to answer" questions the section is the "why it matters" text.
 
 ## API usage
 
@@ -167,4 +187,4 @@ Known gaps that need internal or undocumented endpoints:
 - Cloud DevOps binding and member sync (`api/organizations/search`).
 
 The token needs Administer System (Server) or organisation admin (Cloud) to read permissions, users,
-plugins and settings. With a lesser token those questions move to "Worth discussing".
+plugins and settings. With a lesser token those questions move to "Still to answer".

@@ -353,34 +353,33 @@ class AdditionalDetails(UICase):
     def test_the_setup_page_offers_every_question_the_api_cannot_answer(self):
         page = self.request("GET", "/")[1].decode()
         refs = [q[0] for q in ui.NO_SIGNAL]
-        self.assertEqual(refs, ["2.8", "7.2", "7.3", "7.4", "7.6", "8.2", "8.3", "8.4", "8.5", "8.6"])
+        self.assertEqual(refs, ["2.8", "7.2", "7.3", "7.4", "7.6", "8.2", "8.3", "8.4"])
         self.assertEqual(re.findall(r'data-q="([\d.]+)"', page)[:len(refs)], refs)
-        for text in ("Additional details", "Projects to examine in depth (default 30)", "<summary>Performance</summary>"):
+        for text in ("What a Yes looks like: Each plugin has a known installer", "Additional details", "Projects to examine in depth (default 30)", "<summary>Performance</summary>"):
             self.assertIn(text, page)
         self.assertNotIn("<summary>Advanced</summary>", page)
 
-    def test_provided_answers_are_scored_and_blank_ones_stay_in_worth_discussing(self):
+    def test_provided_answers_are_scored_and_blank_ones_stay_still_to_answer(self):
         answers = {"7.4": {"answer": "Yes", "notes": "pilot <next> quarter"}, "8.4": {"answer": "N/A"},
-                   "8.5": {"answer": "Snyk"}, "8.2": {"notes": "ask later"}}
+                   "8.3": {"answer": "Partial", "notes": "AppSec"}, "8.2": {"notes": "ask later"}}
         self.assertEqual(self.post("/api/run", self.form(answers=answers, developers="10", repos="4"))[0], 200)
         rows = self.rows()
-        self.assertEqual((rows["7.4"]["Answer"], rows["7.4"]["Source"]), ("Yes", "provided"))
-        self.assertIn("pilot <next> quarter", rows["7.4"]["Notes"])
-        self.assertEqual((rows["8.4"]["Answer"], rows["8.4"]["Source"]), ("N/A", "provided"))
-        self.assertEqual((rows["8.5"]["Answer"], rows["8.5"]["Source"]), ("Noted", "provided"))
-        self.assertIn("Snyk", rows["8.5"]["Notes"])
-        self.assertEqual((rows["8.2"]["Answer"], rows["8.6"]["Answer"]), ("", ""))
-        self.assertEqual([self.card(r) for r in ("7.4", "8.4", "8.5", "8.2", "8.6")], [False, False, False, True, True])
+        self.assertEqual((rows["7.4"]["Answer"], rows["7.4"]["Score"]), ("Yes", "1"))
+        self.assertIn("pilot <next> quarter", rows["7.4"]["Evidence / Notes"])
+        self.assertEqual((rows["8.4"]["Answer"], rows["8.4"]["Score"]), ("N/A", ""))
+        self.assertEqual((rows["8.3"]["Answer"], rows["8.3"]["Score"]), ("Partial", "0.5"))
+        self.assertEqual(rows["8.2"]["Answer"], "")
+        self.assertEqual([self.card(r) for r in ("7.4", "8.4", "8.3", "8.2")], [False, False, False, True])
         page = (self.root / "Acme" / "report.html").read_text(encoding="utf-8")
         self.assertIn("pilot &lt;next&gt; quarter", page)
         findings = json.loads(re.search(r"id='results'>(.*?)</script>", page, re.S).group(1))["findings"]
-        scores = {f["ref"]: (f["status"], f["score"]) for f in findings}
-        self.assertEqual((scores["7.4"], scores["8.5"]), (("scored", 1.0), ("noted", None)))
+        scores = {f["ref"]: (f["status"], f["score"], f["source"]) for f in findings}
+        self.assertEqual((scores["7.4"], scores["8.2"][:2]), (("scored", 1.0, "provided"), ("unanswered", None)))
         saved = json.loads((self.root / "Acme" / "data.json").read_text(encoding="utf-8"))["provided"]
         self.assertEqual(saved, {"developers": 10, "repos": 4})
         kept = tomllib.loads((self.root / "Acme" / "answers.toml").read_text(encoding="utf-8"))
-        self.assertEqual((kept["7.4"]["answer"], kept["8.5"]["text"], kept["8.5"]["source"]), ("Yes", "Snyk", "provided"))
-        self.assertIn("developers you gave", rows["1.2"]["Notes"])
+        self.assertEqual((kept["7.4"]["answer"], kept["8.3"]["answer"], kept["8.3"]["source"]), ("Yes", "Partial", "provided"))
+        self.assertIn("developers you gave", rows["1.2"]["Evidence / Notes"])
 
     def test_no_command_line_flags_appear_in_the_report(self):
         self.assertEqual(self.post("/api/run", self.form())[0], 200)
@@ -390,8 +389,8 @@ class AdditionalDetails(UICase):
 
     def test_invalid_values_are_rejected_before_anything_is_sent(self):
         for answers in ([1], {"1.1": {"answer": "Yes"}}, {"7.4": "Yes"}, {"7.4": {"answer": "Maybe"}}, {"7.4": {"score": 1}},
-                        {"7.2": {"answer": "x" * 301}}, {"7.4": {"notes": "x" * 501}}, {"7.2": {"answer": 5}},
-                        {"7.2": {"answer": "\ud800"}}, {"7.2": {"answer": TOKEN}}, {"7.4": {"notes": TOKEN}}):
+                        {"7.2": {"answer": "Copilot"}}, {"7.4": {"notes": "x" * 501}}, {"7.2": {"answer": 5}},
+                        {"7.2": {"notes": "\ud800"}}, {"7.2": {"answer": TOKEN}}, {"7.4": {"notes": TOKEN}}):
             status, body = self.post("/api/run", self.form(answers=answers))
             self.assertEqual(status, 400, answers)
             self.assertNotIn(TOKEN, body["error"])
@@ -399,7 +398,7 @@ class AdditionalDetails(UICase):
         self.assertEqual(self.saved_files(), [])
 
     def test_the_longest_form_fits_in_the_body_limit(self):
-        answers = {q[0]: {"answer": "\U0001F600" * 300 if "T" in q[4] else "Partial", "notes": "\U0001F600" * 500} for q in ui.NO_SIGNAL}
+        answers = {q[0]: {"answer": "Partial", "notes": "\U0001F600" * 500} for q in ui.NO_SIGNAL}
         body = json.dumps(self.form(answers=answers), ensure_ascii=False).encode()
         self.assertLess(len(body), ui.MAX_BODY)
 
@@ -433,7 +432,7 @@ class EditingTheReport(UICase):
         for text in ("<form class='edit'", "Correct this answer", "/api/edit", "name='count'"):
             self.assertIn(text, served)
             self.assertNotIn(text, saved)
-        self.assertNotIn("<select", saved)
+        self.assertNotIn("<select name='answer'", saved)  # table filters also use <select>
         self.assertIn("choose Open a previous review", saved)
         self.assertNotIn("choose Open a previous review", served)
 
@@ -457,17 +456,17 @@ class EditingTheReport(UICase):
         self.assertEqual(self.fake.requests, [])
 
     def test_answering_a_discussion_item_moves_it_into_the_findings(self):
-        self.assertEqual(self.results()[1]["7.4"]["status"], "discuss")
+        self.assertEqual(self.results()[1]["7.4"]["status"], "unanswered")
         self.edit("7.4", answer="No", notes="")
-        self.edit("8.5", answer="Snyk <b>")
+        self.edit("8.3", answer="", notes="AppSec <b>")
         rows = self.results()[1]
-        self.assertEqual((rows["7.4"]["status"], rows["8.5"]["status"], rows["8.5"]["score"]), ("scored", "noted", None))
+        self.assertEqual((rows["7.4"]["status"], rows["8.3"]["status"], rows["8.3"]["score"]), ("scored", "unanswered", None))
         page = self.served()
         discuss = page[page.index("<section id='discuss'>"):page.index("<section id='tables'>")]
         self.assertNotIn("id='q-7.4'", discuss)
         self.assertIn("id='q-7.4'", page)
-        self.assertIn("value='Snyk &lt;b&gt;'", page)
-        self.assertIn("Snyk", (self.out / "answers.csv").read_text(encoding="utf-8"))
+        self.assertIn("value='AppSec &lt;b&gt;'", page)
+        self.assertIn("AppSec", (self.out / "answers.csv").read_text(encoding="utf-8"))
         self.assertEqual(self.fake.requests, [])
 
     def test_developers_and_repositories_can_be_added_in_the_report(self):

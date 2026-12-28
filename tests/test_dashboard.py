@@ -22,22 +22,22 @@ def by_ref(rows):
 class DiscussionQuestions(unittest.TestCase):
     def test_unanswerable_questions_are_not_pending_and_not_scored(self):
         rows = by_ref(build_rows({"1.1": ("Yes", "")}, {}, {}, {"7.2": "Why it matters."}))
-        self.assertEqual((rows["7.2"]["status"], rows["7.2"]["score"], rows["7.2"]["source"]), ("discuss", None, "not visible"))
+        self.assertEqual((rows["7.2"]["status"], rows["7.2"]["score"], rows["7.2"]["source"]), ("unanswered", None, "not visible"))
         self.assertEqual(rows["7.2"]["why"], "Why it matters.")
 
     def test_score_and_domain_scores_ignore_them(self):
         s = summarise(build_rows({"1.1": ("Yes", ""), "1.2": ("No", "")}, {}, {}))
-        self.assertEqual((s["score"], s["answered"]), (0.5, 2))
-        self.assertEqual(s["domains"]["Preliminary Questions"]["n"], 2)
+        self.assertEqual((s["score"], s["applicable"]), (0.5, 2))
+        self.assertEqual(s["domains"]["1. Preliminary Questions"]["n"], 2)
 
     def test_a_domain_with_nothing_scorable_is_not_assessed_rather_than_zero(self):
         s = summarise(build_rows({"1.1": ("Yes", "")}, {}, {}))
-        ai = s["domains"]["AI usage"]
+        ai = s["domains"]["7. AI Usage"]
         self.assertIsNone(ai["score"])
         self.assertIsNone(ai["rating"])
         self.assertEqual((ai["n"], ai["total"]), (0, 6))
         page = render(build_rows({"1.1": ("Yes", "")}, {}, {}), s, [], "Acme")
-        self.assertIn("Not assessed from the API", page)
+        self.assertIn("Not scored", page)
         self.assertIn("0 of 6 questions scored", page)
 
     def test_an_override_moves_a_discussion_question_into_the_score(self):
@@ -60,7 +60,7 @@ class Levels(unittest.TestCase):
 
     def test_an_unassessed_gate_blocks_and_says_so(self):
         s = self.summary(q1_4="Yes")
-        self.assertEqual((s["level"], s["blocked"]["ref"], s["blocked"]["status"]), (3, "1.7", "discuss"))
+        self.assertEqual((s["level"], s["blocked"]["ref"], s["blocked"]["status"]), (3, "1.7", "unanswered"))
 
     def test_all_gates_passed(self):
         s = self.summary(q1_4="Yes", q1_7="Yes", q1_9="Yes")
@@ -122,11 +122,11 @@ class RenderSmoke(unittest.TestCase):
     def test_key_sections_are_present(self):
         for anchor in ("overview", "maturity", "domains", "plan", "findings", "discuss", "tables", "basics"):
             self.assertIn(f"id='{anchor}'", self.page, anchor)
-        for text in ("Worth discussing", "Action plan", "Maturity level", "Needs attention", "Download findings (CSV)", "Download full results (JSON)", "@media print"):
+        for text in ("Still to answer", "Action plan", "Maturity level", "Needs attention", "Download findings (CSV)", "Download full results (JSON)", "@media print"):
             self.assertIn(text, self.page, text)
         for text in ("<title>Code Trust Review – Acme</title>", "<h1>Code Trust Review</h1>", "Code Trust Score"):
             self.assertIn(text, self.page, text)
-        for text in ("API usage", "id='api'", "Platform Assessment", "Platform notes"):
+        for text in ("Worth discussing", "API usage", "id='api'", "Platform Assessment", "Platform notes"):
             self.assertNotIn(text, self.page, text)
 
     def test_results_are_embedded_as_json(self):
@@ -149,7 +149,32 @@ class RenderSmoke(unittest.TestCase):
         self.assertRegex(self.page, r"data-s='(attn|pass)'")
 
     def test_tables_are_sortable(self):
-        self.assertEqual(self.page.count("class='sortable'"), 3)
+        self.assertEqual(self.page.count("class='sortable'"), 5)
+
+    def test_every_table_has_one_typed_filter_per_column(self):
+        tables = re.findall(r"<table.*?</table>", self.page, re.S)
+        self.assertEqual(len(tables), self.page.count("<table"))
+        self.assertEqual(len(tables), 5)  # domain and sub-area scores, projects, gates, profiles
+        for t in tables:
+            heads = re.findall(r"<th\b([^>]*)>", t)
+            row = re.search(r"<tr class='colfilters'>(.*?)</tr>", t, re.S).group(1)
+            cells = re.findall(r"<td>(.*?)</td>", row, re.S)
+            self.assertEqual(len(cells), len(heads))
+            for head, cell in zip(heads, cells):
+                kind = re.search(r"data-type='(text|choice|num)'", head).group(1)
+                self.assertEqual(len(re.findall(r"<(?:input|select)\b", cell)), 1)
+                self.assertEqual(cell.startswith("<select"), kind == "choice")
+                self.assertRegex(cell, r"aria-label='Filter [^']+ by [^']+'")
+        self.assertEqual(self.page.count("Clear filters</button>"), 5)
+        self.assertIn("24 of 24 rows", self.page)
+
+    def test_choice_filters_list_the_values_present(self):
+        select = self.page.split("aria-label='Filter Projects by Gate result'")[1].split("</select>")[0]
+        self.assertEqual(re.findall(r"<option value='([^']*)'>", select), ["", "Failed", "Passed"])
+
+    def test_filter_row_is_hidden_in_print(self):
+        printed = self.page.split("@media print{")[1].split("</style>")[0]
+        self.assertRegex(printed, r"\.colfilters\{display:none!important\}")
 
     def test_discussion_items_show_question_evidence_and_why(self):
         self.assertIn("Question to raise", self.page)
@@ -189,10 +214,10 @@ class DisplayFixes(unittest.TestCase):
         advice = {"1.2": "Many accounts have not signed in recently."}
         rows = build_rows({"1.2": (None, "too few accounts to judge")}, {}, advice, why, titles)
         r = by_ref(rows)["1.2"]
-        self.assertEqual((r["status"], r["advice"], r["title"]), ("discuss", "", "Adoption by developers"))
+        self.assertEqual((r["status"], r["advice"], r["title"]), ("unanswered", "", "Adoption by developers"))
         page = render(rows, summarise(rows), [], "Plain")
         card = page[page.index("id='discuss'"):]
-        self.assertIn("<span class='ref'>1.2</span> Adoption by developers <span class='src'>Preliminary Questions</span>", card)
+        self.assertIn("<span class='ref'>1.2</span> Adoption by developers <span class='src'>1. Preliminary Questions</span>", card)
         self.assertNotIn("have not signed in recently", card.split("Adoption by developers")[1].split("</div>")[0])
         self.assertIn(why["1.2"], card)
 

@@ -30,6 +30,7 @@ from pathlib import Path  # noqa: E402
 from assess import ui  # noqa: E402
 from assess.client import connect as open_connection, unreachable  # noqa: E402
 from assess.pipeline import ADVICE, ROOT, folder_name, save_collection, save_data, write_report  # noqa: E402
+from assess.report import headline  # noqa: E402
 
 
 def parse_args(argv):
@@ -87,8 +88,8 @@ def headless(a):
         summary = write_report(data, out, a.customer, a.advice, a.developers, a.repos)
     except ValueError as e:
         sys.exit(str(e))
-    score = "n/a" if summary["score"] is None else f"{round(summary['score'] * 100)}%" + (" (provisional)" if summary["provisional"] else "")
-    print(f"Code Trust Score {score} · level {summary['level']} · {summary['answered']} questions scored, {summary['discuss']} in Worth discussing")
+    health = "" if summary["score"] is None else f" (health score {round(summary['score'] * 100)}%{', provisional' if summary['provisional'] else ''})"
+    print(f"Code Trust Score {headline(summary)}{health} · level {summary['level']} · {summary['answered']} of {summary['total']} answered, {summary['unanswered']} still to answer")
     print(f"Dashboard: {out / 'report.html'}")
 
 

@@ -1,9 +1,13 @@
+import csv
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
+from assess.checks import QUESTIONS
+from assess.pipeline import write_answers
 from assess.render import render
-from assess.report import build_rows, load_advice, md, summarise
+from assess.report import band, build_rows, focus, headline, load_advice, md, meaning, rating, summarise
 
 
 def by_ref(rows):
@@ -50,7 +54,7 @@ class Scoring(unittest.TestCase):
 
     def test_summary_excludes_na_and_unanswered(self):
         summary = summarise(build_rows({"1.1": ("Yes", ""), "1.2": ("No", ""), "1.3": ("N/A", "")}, {}, {}))
-        self.assertEqual((summary["score"], summary["answered"], summary["na"], summary["discuss"]), (0.5, 2, 1, 55))
+        self.assertEqual((summary["score"], summary["applicable"], summary["na"], summary["unanswered"], summary["answered"]), (0.5, 2, 1, 53, 3))
 
     def test_maturity_gates_must_be_passed_in_order(self):
         def level(**gates):
@@ -62,6 +66,58 @@ class Scoring(unittest.TestCase):
         self.assertEqual(level(q1_4="Yes", q1_7="Yes", q1_9="Yes"), 5)
         self.assertEqual(level(q1_4="Yes", q1_7="Partial", q1_9="Yes"), 3)
         self.assertEqual(level(q1_7="Yes", q1_9="Yes"), 2)
+
+
+class TeamSheet(unittest.TestCase):
+    """The tool reproduces the team's "Sonar Code Trust Review" sheet."""
+
+    def test_56_questions_in_sheet_order_with_the_sheet_sub_areas(self):
+        sizes = {"1": 13, "2": 9, "3": 9, "4": 3, "5": 8, "6": 4, "7": 6, "8": 4}
+        self.assertEqual([q[0] for q in QUESTIONS], [f"{d}.{i}" for d, n in sizes.items() for i in range(1, n + 1)])
+        areas = {}
+        for ref, _domain, sub_area, *_rest in QUESTIONS:
+            areas.setdefault(sub_area, []).append(ref)
+        self.assertEqual([(name, refs[0], refs[-1]) for name, refs in areas.items()], [
+            ("Platform & adoption", "1.1", "1.3"), ("CI & DevOps integration", "1.4", "1.6"), ("Gate enforcement & ownership", "1.7", "1.9"),
+            ("Tooling & reach", "1.10", "1.13"), ("Authentication & permissions", "2.1", "2.3"), ("Templates & conventions", "2.4", "2.6"),
+            ("Marketplace", "2.7", "2.9"), ("Gate foundations", "3.1", "3.3"), ("Condition quality", "3.4", "3.9"),
+            ("Profile governance", "4.1", "4.3"), ("Activity & freshness", "5.1", "5.3"), ("Analysis setup", "5.4", "5.6"),
+            ("Permissions & overrides", "5.7", "5.8"), ("Portfolios & Applications", "6.1", "6.2"), ("Reporting use", "6.3", "6.4"),
+            ("Current AI usage", "7.1", "7.3"), ("AI roadmap & Sonar fit", "7.4", "7.6"), ("SCA awareness & plans", "8.1", "8.2"),
+            ("Security ownership & interest", "8.3", "8.4")])
+        self.assertEqual([q[0] for q in QUESTIONS if "R" in q[4].split()], ["3.5", "3.6", "3.7", "5.1", "5.8"])
+        self.assertEqual(list(dict.fromkeys(q[1] for q in QUESTIONS)), [
+            "1. Preliminary Questions", "2. Administration", "3. Quality Gates", "4. Quality Profiles", "5. Projects",
+            "6. Reporting (Leaders)", "7. AI Usage", "8. Advanced Security"])
+
+    def test_the_headline_is_the_sum_of_the_domain_scores(self):
+        s = summarise(build_rows({"1.1": ("Yes", ""), "1.2": ("No", ""), "2.1": ("Yes", ""), "3.5": ("No", ""), "4.1": ("N/A", "")}, {}, {}))
+        self.assertEqual((s["total_score"], s["out_of"], s["points"], s["applicable"], s["unanswered"]), (2.5, 3, 3.0, 4, 51))
+        self.assertEqual(headline(s), "2.50 / 3")
+        self.assertAlmostEqual(s["score"], 2.5 / 3)
+        self.assertIsNone(s["domains"]["4. Quality Profiles"]["score"])
+        self.assertEqual(s["domains"]["1. Preliminary Questions"]["subs"]["Platform & adoption"]["score"], 0.5)
+        self.assertIn("5 of 56 questions answered; the score is final when all are answered.", meaning(s)[0])
+
+    def test_band_rating_and_focus_thresholds(self):
+        self.assertEqual([band(x) for x in (0, 0.19, 0.2, 0.4, 0.6, 0.8, 1, None)], [1, 1, 2, 3, 4, 5, 5, None])
+        self.assertEqual([rating(x) for x in (0.8, 0.79, 0.5, 0.49, None)], ["Strong", "Developing", "Developing", "Weak", None])
+        self.assertEqual([focus(x) for x in (0.59, 0.6, None)], ["Yes – prioritise", "No", None])
+
+    def test_the_csv_has_the_review_tab_columns(self):
+        rows = build_rows({"3.5": ("No", "=1+1")}, {"2.8": {"answer": "partial", "notes": "ops"}, "8.3": {"text": "AppSec"}}, {})
+        with tempfile.TemporaryDirectory() as tmp:
+            write_answers(rows, Path(tmp) / "answers.csv")
+            with open(Path(tmp) / "answers.csv", newline="", encoding="utf-8") as f:
+                out = list(csv.reader(f))
+        self.assertEqual(out[0], ["Ref", "Domain", "Sub-area", "Capability question", 'What a "Yes" looks like', "Answer", "Score",
+                                  "Evidence / Notes", "Priority"])
+        self.assertEqual(len(out), 57)
+        by = {r[0]: r for r in out[1:]}
+        self.assertEqual(by["3.5"][5:], ["No", "1", "'=1+1", ""])
+        self.assertEqual(by["2.8"][5:8], ["Partial", "0.5", "ops"])
+        self.assertEqual(by["8.3"][5:8], ["", "", "AppSec"])  # an older free-text answer is kept as a note, not scored
+        self.assertIn("[GATE → Level 3]", by["1.4"][4])
 
 
 class Advice(unittest.TestCase):

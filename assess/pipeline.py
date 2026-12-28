@@ -88,12 +88,20 @@ def merge_answers(out, given):
     save_overrides(out, overrides)
 
 
+def cell(value):
+    """A leading quote stops a spreadsheet from running a note as a formula."""
+    return "'" + value if value.startswith(("=", "+", "-", "@")) else value
+
+
 def write_answers(rows, path):
+    """The columns of the team sheet's Review tab, one row per question in sheet order. Blank answer = still to answer.
+    Priority is left for the team."""
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["Ref", "Domain", "Sub-area", "Capability question", "Answer", "Source", "Notes"])  # blank answer = in Worth discussing
+        w.writerow(["Ref", "Domain", "Sub-area", "Capability question", 'What a "Yes" looks like', "Answer", "Score", "Evidence / Notes", "Priority"])
         for r in rows:
-            w.writerow([r["ref"], r["domain"], r["sub"], r["question"], r["answer"] or "", r["source"], " ".join(x for x in (r["evidence"], r["notes"]) if x)])
+            w.writerow([r["ref"], r["domain"], r["sub"], r["question"], r["looks"], r["answer"] or "",
+                        "" if r["score"] is None else f"{r['score']:g}", cell(" ".join(x for x in (r["evidence"], r["notes"]) if x)), ""])
 
 
 def build_report(data, out, customer, advice_file=ADVICE, developers=None, repos=None, editable=False):
