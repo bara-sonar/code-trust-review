@@ -3,11 +3,13 @@ import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { findDeno } from "./deno.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const files = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts")).map((f) => join("src", f));
-const run = spawnSync("deno", ["check", "--no-config", "--no-lock", ...files], { cwd: root, stdio: ["ignore", "inherit", "pipe"], encoding: "utf8" });
-if (run.error) {
+const deno = findDeno();
+const run = deno && spawnSync(deno, ["check", "--no-config", "--no-lock", ...files], { cwd: root, stdio: ["ignore", "inherit", "pipe"], encoding: "utf8" });
+if (!run || run.error) {
   console.error("typecheck: FAILED. Deno is needed: brew install deno");
   process.exit(1);
 }

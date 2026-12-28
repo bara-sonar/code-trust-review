@@ -13,7 +13,15 @@ const REEXPORT = /^export\s+\{([^}]*)\}\s+from\s+["']([^"']+)["'];?/gm;
 const DECLARATION = /^export\s+((?:async\s+)?function\*?|class|const|let)\s+([A-Za-z_$][\w$]*)/gm;
 
 const names = (list: string) => list.replace(/[{}]/g, "").split(",").map((n) => n.trim()).filter((n) => n && !n.startsWith("type "));
-const pattern = (list: string) => names(list).map((n) => n.replace(/\s+as\s+/, ": ")).join(", ");
+/** "a as b" -> ["a", "b"]; "a" -> ["a", "a"]. */
+export function aliased(name: string): [string, string] {
+  const [local, , alias = local] = name.split(/\s+/);
+  return [local, alias];
+}
+const pattern = (list: string) => names(list).map((n) => {
+  const [local, alias] = aliased(n);
+  return alias === local ? local : `${local}: ${alias}`;
+}).join(", ");
 
 type Options = { replace?: Record<string, string>; allowNode: boolean };
 
@@ -32,14 +40,14 @@ function link(entry: string, { replace = {}, allowNode }: Options) {
   const visit = (file: string): string => {
     if (ids.has(file)) return ids.get(file)!;
     ids.set(file, "");
-    const name = relative(SRC, file).split("\\").join("/");
+    const name = relative(SRC, file).replaceAll("\\", "/");
     const exported: string[] = [];
     const from = (spec: string) => {
       if (spec.startsWith("node:")) return builtin(spec);
       if (!spec.startsWith(".")) throw new Error(`${name}: ${spec} is not a relative or node: import`);
       return visit(resolve(dirname(file), spec));
     };
-    let code = name in replace ? replace[name] : readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+    let code = name in replace ? replace[name] : readFileSync(file, "utf8").replaceAll("\r\n", "\n");
     if (file.endsWith(".ts")) code = strip(code);
     code = code.replace(IMPORT, (_all, star, list, fallback, spec) => {
       const source = from(spec);
@@ -50,7 +58,7 @@ function link(entry: string, { replace = {}, allowNode }: Options) {
     code = code.replace(REEXPORT, (_all, list, spec) => {
       const source = from(spec);
       exported.push(...names(list).map((n) => {
-        const [local, alias = local] = n.split(/\s+as\s+/);
+        const [local, alias] = aliased(n);
         return `${alias}: ${source}.${local}`;
       }));
       return "";
@@ -92,7 +100,7 @@ const EMBEDDED = "packages/content/lib/embedded.ts";
 
 /** dist/code-trust-review.mjs */
 export function cliBundle(): string {
-  const text = (name: string) => readFileSync(resolve(SRC, "..", name), "utf8").replace(/\r\n/g, "\n");
+  const text = (name: string) => readFileSync(resolve(SRC, "..", name), "utf8").replaceAll("\r\n", "\n");
   const embedded = [
     `export const SHEET_TEXT = ${JSON.stringify(text("assess/sheet.psv"))};`,
     `export const SHEET_YOU_TEXT = ${JSON.stringify(text("assess/sheet-you.psv"))};`,

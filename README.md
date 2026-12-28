@@ -45,6 +45,7 @@ Differences from the Python version:
 
 - Answers save as you choose them, and the report updates in place. Questions are put to you as "you"; the exports keep
   the sheet's own wording (the phrasing is in `assess/sheet-you.psv`).
+- Table columns filter from a ▾ button: search the values, then include or exclude the matches; the view is kept in the address.
 - `report.html` opened from disk can be edited: it rescores in the browser, keeps the answers in that browser, and
   exports them as `answers.toml` or JSON. The developer and repository numbers can only be changed in the app.
 - Proxies come from `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`; the macOS and Windows system proxy settings are not read.

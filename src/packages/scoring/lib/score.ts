@@ -49,6 +49,25 @@ function firstLink(text: string): string | null {
   return /\]\((https:\/\/docs\.sonarsource\.com[^)\s]*)\)/.exec(text)?.[1] ?? null;
 }
 
+/** The answers.toml block of one question. */
+function block(manual: Overrides, ref: Ref): Override {
+  const man: Override = or(get(manual, ref), {});
+  if (typeof man !== "object" || Array.isArray(man)) throw new RangeError(`[${ref}]: expected a block with answer = "...", got ${repr(man)}`);
+  return man;
+}
+
+/** 0 to 1, reverse-scored questions inverted; null when the answer does not count. */
+function points(answer: Answer | null, reverse: boolean): number | null {
+  const value = answer === null ? undefined : VALUE[answer];
+  if (value === undefined) return null;
+  return reverse ? 1 - value : value;
+}
+
+function statusOf(score: number | null, answer: Answer | null): Status {
+  if (score !== null) return "scored";
+  return answer === "N/A" ? "na" : "unanswered";
+}
+
 /** One row per question. status: scored, na, or unanswered (blank, so not in the score).
  *  manual is answers.toml: entries the app wrote carry source = "provided", hand-written ones are shown as "override". */
 export function buildRows(questions: Question[], auto: Partial<Findings>, manual: Overrides,
@@ -57,16 +76,13 @@ export function buildRows(questions: Question[], auto: Partial<Findings>, manual
     const fl = flags.split(" ").filter(Boolean);
     let [answer, evidence] = auto[ref] ?? [null, ""];
     let source: Source = fl.includes("H") ? "heuristic" : "auto";
-    const man: Override = or(get(manual, ref), {});
-    if (typeof man !== "object" || Array.isArray(man)) throw new RangeError(`[${ref}]: expected a block with answer = "...", got ${repr(man)}`);
+    const man = block(manual, ref);
     const notes = noteOf(man);
     const given = manualAnswer(ref, get(man, "answer"));
     if (given) [answer, source] = [given, man.source === "provided" ? "provided" : "override"];
     const reverse = fl.includes("R");
-    let score: number | null = null;
-    const value = answer === null ? undefined : VALUE[answer];
-    if (value !== undefined) score = reverse ? 1 - value : value;
-    const status: Status = score !== null ? "scored" : answer === "N/A" ? "na" : "unanswered";
+    const score = points(answer, reverse);
+    const status = statusOf(score, answer);
     if (status === "unanswered") source = "not visible";
     const gate = fl.find((f) => f.startsWith("G"));
     const text = advice[ref] ?? "";
@@ -178,8 +194,8 @@ export function meaning(s: Summary): string[] {
     `Provisional Code Trust Score ${headline(s)}. ${progress(s)} It reflects configuration and defaults, not how the tool is used. Do not read it as maturity.`];
   }
   const scored = [...s.domains].filter(([, d]) => d.score !== null);
-  const best = scored.reduce((a, b) => (b[1].score! > a[1].score! ? b : a));
-  const worst = scored.reduce((a, b) => (b[1].score! < a[1].score! ? b : a));
+  const best = scored.reduce((a, b) => (b[1].score! > a[1].score! ? b : a), scored[0]);
+  const worst = scored.reduce((a, b) => (b[1].score! < a[1].score! ? b : a), scored[0]);
   const second = best[0] !== worst[0]
     ? `Strongest area: ${best[0]} (${round(best[1].score! * 100)}%). Biggest opportunity: ${worst[0]} (${round(worst[1].score! * 100)}%).`
     : `Only ${best[0]} could be scored (${round(best[1].score! * 100)}%).`;

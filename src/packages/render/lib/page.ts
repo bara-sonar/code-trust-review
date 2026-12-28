@@ -21,7 +21,7 @@ export type View = { rows: Row[]; summary: Summary; basics: [string, string][]; 
 const prompt = (v: View, r: Row) => v.prompts?.[r.ref] ?? r;
 
 const NO_FACTS: ShownFacts = { product: "SonarQube", edition: "", version: "", loc: 0, projects: 0, users: null };
-const json = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
+const json = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
 
 /** Advice as HTML without the trailing 'See:' line (it is shown as a Documentation link). */
 const adv = (text: string) => md(text.split("\n").filter((l) => !l.startsWith("See:")).join("\n"));
@@ -225,8 +225,8 @@ function discussSection(v: View): string {
 function tablesSection(t: Tables): string {
   const cap = 200;
   const pr = t.projects;
-  return "<section id='tables'><h2>Data views</h2><p class='lead'>Click a column heading to sort. Filter with the boxes under the headings; " +
-    "filters on one table combine. Number columns accept 42, &gt;100, &lt;30 or 10-50.</p>" +
+  return "<section id='tables'><h2>Data views</h2><p class='lead'>Click a column heading to sort, or its ▾ button to filter: " +
+    "search the values, then include or exclude the matches. Filters on one table combine.</p>" +
     table("Projects", [["Project", "key", "text"], ["Name", "name", "text"], ["Lines of code", "loc", "num"], ["Days since analysis", "days", "num"],
       ["Stale (over 4 weeks)", "stale", "choice"], ["Gate result", "gate", "choice"], ["Quality gate", "gateName", "choice"]], pr.slice(0, cap),
     pr.length > cap ? `Largest ${cap} of ${pr.length} projects shown; filters search these ${cap} only.` : `${pr.length} projects.`) +

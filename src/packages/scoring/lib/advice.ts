@@ -5,7 +5,7 @@ export function parseAdvice(text: string) {
   const sections: Record<string, { title: string; why: string; advice: string[] }> = {};
   let ref: string | null = null;
   for (const line of lines(text)) {
-    const m = /^##\s+(\d+\.\d+)(?![\p{L}\p{N}_])\s*(.*)$/u.exec(line);
+    const m = /^##\s+(\d+\.\d+)(?![\p{L}\p{N}_])(.*)$/u.exec(line);
     if (m) {
       ref = m[1];
       sections[ref] = { title: m[2].trim(), why: "", advice: [] };

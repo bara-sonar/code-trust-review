@@ -25,12 +25,14 @@ export class FakeElement {
   }
   closest(selector: string): FakeElement | null {
     if (selector === "form.edit") return this.form;
-    return selector.includes("data-") && this.dataset[selector.replace(/.*\[data-|\].*/g, "")] !== undefined ? this : null;
+    return selector.includes("data-") && this.dataset[/\[data-([\w-]+)\]/.exec(selector)![1]] !== undefined ? this : null;
   }
   getBoundingClientRect() {
     return { top: 0 };
   }
-  removeAttribute() {}
+  removeAttribute() {
+    // nothing reads attributes of the fake elements
+  }
 }
 
 /** A page: the globals a script needs, and what it did with them. */
@@ -41,8 +43,8 @@ export function fakePage(extra: Record<string, unknown> = {}) {
   const byId = (id: string) => document.querySelector("#" + id);
   const globals = {
     document: Object.assign(document, { activeElement: null, getElementById: byId,
-      addEventListener: (type: string, fn: (event: unknown) => void) => void (listeners[type] ??= []).push(fn) }),
-    location: { reload: () => reloads.push("reload"), assign: (to: string) => reloads.push(to) },
+      addEventListener: (type: string, fn: (event: unknown) => void) => { (listeners[type] ??= []).push(fn); } }),
+    location: { hash: "", reload: () => reloads.push("reload"), assign: (to: string) => reloads.push(to) },
     addEventListener() {}, wire() {}, scrollBy() {}, setTimeout, clearTimeout, ...extra,
   };
 

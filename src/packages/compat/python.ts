@@ -46,15 +46,32 @@ export function general(x: number): string {
 
 /** `f"{n:,}"` */
 export function commas(n: number): string {
-  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const [, sign, digits, rest] = /^(-?)(\d*)(.*)$/s.exec(String(n))!;
+  let whole = digits;
+  for (let at = digits.length - 3; at > 0; at -= 3) whole = `${whole.slice(0, at)},${whole.slice(at)}`;
+  return sign + whole + rest;
+}
+
+/** `s.rstrip(chars)`. A loop, because a regex such as /x+$/ backtracks badly on long runs. */
+export function rstrip(text: string, chars: string): string {
+  let end = text.length;
+  while (end > 0 && chars.includes(text[end - 1])) end--;
+  return text.slice(0, end);
+}
+
+/** `s.strip(chars)` */
+export function strip(text: string, chars: string): string {
+  let start = 0;
+  while (start < text.length && chars.includes(text[start])) start++;
+  return rstrip(text.slice(start), chars);
 }
 
 /** `repr(value)` */
 export function repr(value: unknown): string {
   if (typeof value === "string") {
     const quote = value.includes("'") && !value.includes('"') ? '"' : "'";
-    const body = value.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
-    return quote + (quote === "'" ? body.replace(/'/g, "\\'") : body) + quote;
+    const body = value.replaceAll("\\", "\\\\").replaceAll("\n", "\\n").replaceAll("\r", "\\r").replaceAll("\t", "\\t");
+    return quote + (quote === "'" ? body.replaceAll("'", "\\'") : body) + quote;
   }
   if (Array.isArray(value)) return `[${value.map(repr).join(", ")}]`;
   if (value !== null && typeof value === "object") {
@@ -72,7 +89,7 @@ export function str(value: unknown): string {
 
 /** `html.escape(value)` */
 export function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#x27;");
 }
 
 export function lines(text: string): string[] {

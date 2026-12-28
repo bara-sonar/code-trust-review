@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { findDeno } from "./deno.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const out = join(root, "dist-exe");
@@ -25,12 +26,13 @@ const wanted = TARGETS.filter(([, , os, arch]) => !hostOnly || (os === process.p
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
+const deno = findDeno();
 const sums = [], failed = [];
 for (const [target, suffix] of wanted) {
   const name = `code-trust-review-${suffix}`;
-  const run = spawnSync("deno", ["compile", "--no-config", "--no-lock", "--no-prompt", ...PERMISSIONS, "--target", target,
+  const run = deno && spawnSync(deno, ["compile", "--no-config", "--no-lock", "--no-prompt", ...PERMISSIONS, "--target", target,
     "--output", join(out, name), join("dist", "code-trust-review.mjs")], { cwd: root, stdio: "inherit" });
-  if (run.error) {
+  if (!run || run.error) {
     console.error("build:exe: FAILED. Deno is needed: brew install deno");
     process.exit(1);
   }

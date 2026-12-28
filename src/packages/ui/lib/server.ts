@@ -178,7 +178,7 @@ export async function serve(server: UIServer, { open = openBrowser, print = cons
   print(`Code Trust Review: open ${server.url} (it should open by itself). Press Ctrl+C to stop`);
   const interrupt = () => {
     print("");
-    server.close();
+    server.close().catch((error) => print(String(error)));
   };
   process.once("SIGINT", interrupt);
   open(server.url);

@@ -61,30 +61,35 @@ const usageError = (message: string) => new Exit(`${USAGE}\n${COMMAND}: error: $
 type Args = { sample: number; offline: boolean; customer: string; url?: string; org?: string; token?: string; "token-file"?: string; out?: string;
   developers?: number; repos?: number; advice?: string; "ca-file"?: string };
 
+/** The option an argument names (a unique prefix will do) and the value written after "=". */
+function optionOf(arg: string): [string, string | undefined] {
+  const [, typed, inline] = /^--([^=]+)(?:=(.*))?$/s.exec(arg) ?? [];
+  const matches = typed ? (OPTIONS.includes(typed) ? [typed] : OPTIONS.filter((o) => o.startsWith(typed))) : [];
+  if (arg === "-h") matches.push("help");
+  if (matches.length > 1) throw usageError(`ambiguous option: --${typed} could match ${matches.map((m) => "--" + m).join(", ")}`);
+  if (!matches.length) throw usageError(`unrecognized arguments: ${arg}`);
+  return [matches[0], inline];
+}
+
+/** The value given as the next argument: anything but another option (a negative number is a value). */
+function following(name: string, next: string | undefined): string {
+  if (next === undefined || /^-(?!\d+$)./.test(next)) throw usageError(`argument --${name}: expected one argument`);
+  return next;
+}
+
+function typedValue(name: string, value: string): string | number {
+  if (!NUMBERS.includes(name)) return value;
+  if (!/^\s*[+-]?\d+(_\d+)*\s*$/.test(value)) throw usageError(`argument --${name}: invalid int value: '${value}'`);
+  return Number(value.replaceAll("_", ""));
+}
+
 function parseArgs(argv: string[]): Args {
   const args: Record<string, string | number | boolean> = { sample: 30, offline: false };
   for (let i = 0; i < argv.length; i++) {
-    const [, typed, inline] = /^--([^=]+)(?:=(.*))?$/s.exec(argv[i]) ?? [];
-    const matches = typed ? (OPTIONS.includes(typed) ? [typed] : OPTIONS.filter((o) => o.startsWith(typed))) : [];
-    if (argv[i] === "-h") matches.push("help");
-    if (matches.length > 1) throw usageError(`ambiguous option: --${typed} could match ${matches.map((m) => "--" + m).join(", ")}`);
-    const [name] = matches;
-    if (!name) throw usageError(`unrecognized arguments: ${argv[i]}`);
-    if (FLAGS.includes(name)) {
-      if (name === "help") throw new Exit("", 0);
-      args[name] = true;
-      continue;
-    }
-    let value: string | undefined = inline;
-    if (value === undefined) {
-      value = argv[i + 1];
-      if (value === undefined || /^-(?!\d+$)./.test(value)) throw usageError(`argument --${name}: expected one argument`);
-      i++;
-    }
-    if (NUMBERS.includes(name)) {
-      if (!/^\s*[+-]?\d+(_\d+)*\s*$/.test(value)) throw usageError(`argument --${name}: invalid int value: '${value}'`);
-      args[name] = Number(value.replaceAll("_", ""));
-    } else args[name] = value;
+    const [name, inline] = optionOf(argv[i]);
+    if (name === "help") throw new Exit("", 0);
+    if (FLAGS.includes(name)) args[name] = true;
+    else args[name] = typedValue(name, inline ?? following(name, argv[++i]));
   }
   if (args.customer === undefined) throw usageError("the following arguments are required: --customer");
   return args as Args;
@@ -112,36 +117,39 @@ async function connectFrom(a: Args, io: Io) {
   return client;
 }
 
-async function headless(a: Args, io: Io) {
-  const out: string = a.out || join(io.root, "out", folderName(a.customer));
-  mkdirSync(out, { recursive: true });
-  const dataFile = join(out, "data.json");
-  let data: ReviewData;
-  if (a.offline) {
-    if (!existsSync(dataFile)) throw new Exit(`--offline needs ${dataFile}; run once without --offline first.`);
-    try {
-      data = loadData(out);
-    } catch (e) {
-      if (e instanceof RangeError) throw new Exit(e.message);
-      throw e;
-    }
-    if (a.developers || a.repos) { // kept, so editing the report later scores with them too
-      const given = Object.fromEntries(["developers", "repos"].filter((k) => a[k as "developers" | "repos"]).map((k) => [k, a[k as "developers" | "repos"]]));
-      data.provided = { ...(data.provided || {}), ...given };
-      saveData(data, out);
-    }
-  } else {
-    data = await saveCollection(await connectFrom(a, io), out, a.sample, { log: (m) => io.print("  " + m),
-      provided: { developers: a.developers, repos: a.repos }, customer: a.customer });
-  }
-  let summary;
+/** A RangeError carries a message meant for the person: exit with it. */
+function explained<T>(fn: () => T): T {
   try {
-    const advice = a.advice === undefined ? undefined : readFileSync(a.advice, "utf8").replace(/\r\n/g, "\n");
-    summary = writeReport(data, out, a.customer, { advice, developers: a.developers, repos: a.repos });
+    return fn();
   } catch (e) {
     if (e instanceof RangeError) throw new Exit(e.message);
     throw e;
   }
+}
+
+/** The saved review that --offline scores again. */
+function savedData(a: Args, out: string): ReviewData {
+  const dataFile = join(out, "data.json");
+  if (!existsSync(dataFile)) throw new Exit(`--offline needs ${dataFile}; run once without --offline first.`);
+  const data = explained(() => loadData(out));
+  if (a.developers || a.repos) { // kept, so editing the report later scores with them too
+    const given = Object.fromEntries(["developers", "repos"].filter((k) => a[k as "developers" | "repos"]).map((k) => [k, a[k as "developers" | "repos"]]));
+    data.provided = { ...(data.provided || {}), ...given };
+    saveData(data, out);
+  }
+  return data;
+}
+
+async function headless(a: Args, io: Io) {
+  const out: string = a.out || join(io.root, "out", folderName(a.customer));
+  mkdirSync(out, { recursive: true });
+  const data = a.offline ? savedData(a, out)
+    : await saveCollection(await connectFrom(a, io), out, a.sample, { log: (m) => io.print("  " + m),
+      provided: { developers: a.developers, repos: a.repos }, customer: a.customer });
+  const summary = explained(() => {
+    const advice = a.advice === undefined ? undefined : readFileSync(a.advice, "utf8").replaceAll("\r\n", "\n");
+    return writeReport(data, out, a.customer, { advice, developers: a.developers, repos: a.repos });
+  });
   const health = summary.score === null ? "" : ` (health score ${round(summary.score * 100)}%${summary.provisional ? ", provisional" : ""})`;
   io.print(`Code Trust Score ${headline(summary)}${health} · level ${summary.level} · ${summary.answered} of ${summary.total} answered, ${summary.unanswered} still to answer`);
   io.print(`Dashboard: ${join(out, "report.html")}`);

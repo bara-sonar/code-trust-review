@@ -390,7 +390,7 @@ class AdditionalDetails(UICase):
     def test_invalid_values_are_rejected_before_anything_is_sent(self):
         for answers in ([1], {"1.1": {"answer": "Yes"}}, {"7.4": "Yes"}, {"7.4": {"answer": "Maybe"}}, {"7.4": {"score": 1}},
                         {"7.2": {"answer": "Copilot"}}, {"7.4": {"notes": "x" * 501}}, {"7.2": {"answer": 5}},
-                        {"7.2": {"notes": "\ud800"}}, {"7.2": {"answer": TOKEN}}, {"7.4": {"notes": TOKEN}}):
+                        {"7.2": {"notes": chr(0xD800)}}, {"7.2": {"answer": TOKEN}}, {"7.4": {"notes": TOKEN}}):
             status, body = self.post("/api/run", self.form(answers=answers))
             self.assertEqual(status, 400, answers)
             self.assertNotIn(TOKEN, body["error"])

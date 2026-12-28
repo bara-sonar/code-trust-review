@@ -47,8 +47,20 @@ button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--ac
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13.5px}
 th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--mute);font-weight:600;white-space:nowrap}table.sortable th{cursor:pointer}table.sortable th:hover{color:var(--accent)}
-.colfilters td{padding:4px 5px}.colfilters input,.colfilters select{font:inherit;width:100%;min-width:6.5em;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
-.colfilters input[aria-invalid=true]{border-color:var(--weak)}.tabletools{margin:4px 0 6px}.clear{border:0;padding:0;background:none;color:var(--accent);text-decoration:underline;font-size:13px;margin-left:10px}
+.pick{border:0;background:none;color:var(--mute);padding:0 3px;font-size:13px;vertical-align:baseline}
+.pick[aria-expanded=true]{color:var(--accent)}
+.on-count{display:inline-block;min-width:16px;border-radius:99px;background:var(--accent);color:var(--accent-ink);font-size:11px;line-height:16px;margin-left:3px}
+.chiprow td{padding:6px 9px}.pickchip{font-size:12.5px;padding:1px 10px;margin:2px 6px 2px 0;border-color:var(--accent);font-weight:400}
+.popover{position:absolute;z-index:8;width:300px;padding:10px;display:flex;flex-direction:column;gap:8px;box-shadow:0 8px 28px #0005;font-size:13.5px}
+.popover label{color:var(--mute);font-size:12.5px}.popover input{display:block;width:100%;font:inherit;font-size:13.5px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+.popover input[aria-invalid=true]{border-color:var(--weak)}.popover .acts,.popover .pages{display:flex;gap:6px;justify-content:space-between;align-items:center}
+.popover button{font-size:12.5px;padding:3px 10px}.popover button:disabled{opacity:.45;cursor:default}
+.popover ul{list-style:none;margin:0;padding:0;max-height:260px;overflow-y:auto}
+.popover li{display:flex;gap:8px;padding:3px 4px;border-radius:5px;cursor:pointer;align-items:baseline}
+.popover li:hover,.popover li:focus-visible{background:var(--line);outline:none}.popover li[aria-disabled=true]{opacity:.55;cursor:default}
+.popover .value{flex:1;overflow-wrap:anywhere}.popover .n{color:var(--mute);font-variant-numeric:tabular-nums}
+.tabletools{margin:4px 0 6px}.clear{border:0;padding:0;background:none;color:var(--accent);text-decoration:underline;font-size:13px;margin-left:10px}
+.printfilters{display:none;margin:0 0 6px}
 td.n{white-space:nowrap;font-variant-numeric:tabular-nums}code{font-size:12.5px;background:var(--line);padding:1px 4px;border-radius:3px}a{color:var(--accent)}
 .note{color:var(--mute);font-size:13px}
 [hidden]{display:none!important}
@@ -61,7 +73,8 @@ footer{margin-top:40px;color:var(--mute);font-size:13px}
 @media print{
  @page{margin:14mm}
  body{background:#fff;color:#000;font-size:11pt}main{max-width:none;padding:0}
- nav,.noprint,.toolbar,.colfilters{display:none!important}
+ nav,.noprint,.toolbar{display:none!important}
+ .popover,.pick,.chiprow{display:none!important}.printfilters{display:block}
  .card,.f,.disc,.plan>li,details.dom,tr,.step{break-inside:avoid}
  h2{break-after:avoid;margin-top:22px}
  #maturity,#tables{break-before:page}

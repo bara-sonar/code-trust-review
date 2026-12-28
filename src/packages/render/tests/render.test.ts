@@ -61,27 +61,17 @@ test("findings are grouped by domain and filterable; tables are sortable", () =>
   assert.equal(html.split("class='sortable'").length - 1, 5);
 });
 
-test("every table has one typed filter per column", () => {
+test("every table has a filter button per column, and no filter row", () => {
   const html = markup(acmePage().html);
   const tables = html.match(/<table.*?<\/table>/gs)!;
   assert.equal(tables.length, 5);
   for (const t of tables) {
-    const heads = [...t.matchAll(/<th\b([^>]*)>/g)].map((m) => m[1]);
-    const row = /<tr class='colfilters'>(.*?)<\/tr>/s.exec(t)![1];
-    const cells = [...row.matchAll(/<td>(.*?)<\/td>/gs)].map((m) => m[1]);
-    assert.equal(cells.length, heads.length);
-    heads.forEach((head, i) => {
-      const kind = /data-type='(text|choice|num)'/.exec(head)![1];
-      assert.equal(cells[i].match(/<(?:input|select)\b/g)!.length, 1);
-      assert.equal(cells[i].startsWith("<select"), kind === "choice");
-      assert.match(cells[i], /aria-label='Filter [^']+ by [^']+'/);
-    });
+    const heads = [...t.matchAll(/<th\b[^>]*>(.*?)<\/th>/gs)];
+    for (const [, head] of heads) assert.match(head, /aria-haspopup='dialog' aria-expanded='false' aria-label='Filter [^']+ by [^']+'/);
+    assert.ok(!t.includes("<select"));
   }
   assert.equal(html.split("Clear filters</button>").length - 1, 5);
   assert.ok(html.includes("24 of 24 rows"));
-  const select = html.split("aria-label='Filter Projects by Gate result'")[1].split("</select>")[0];
-  assert.deepEqual([...select.matchAll(/<option value='([^']*)'>/g)].map((m) => m[1]), ["", "Failed", "Passed"]);
-  assert.match(html.split("@media print{")[1].split("</style>")[0], /\.colfilters\{display:none!important\}/);
 });
 
 test("tables: projects largest first, stale flagged, gates and profiles listed", () => {

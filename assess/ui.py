@@ -79,7 +79,7 @@ def answer_entry(ref, entry):
     clean = {}
     for key, limit in (("answer", ANSWER_LIMIT), ("notes", NOTE_LIMIT)):
         value = entry.get(key, "")
-        if not isinstance(value, str) or len(value) > limit or any("\ud800" <= c <= "\udfff" for c in value):
+        if not isinstance(value, str) or len(value) > limit or any(0xD800 <= ord(c) <= 0xDFFF for c in value):
             raise Problem(f"The {'answer' if key == 'answer' else 'note'} to {ref} is not valid (at most {limit} characters).")
         if value.strip():
             clean[key] = value.strip()

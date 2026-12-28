@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { editBundle, pageBundle } from "../../bundler/bundle.ts";
 
-const file = (name: string) => readFileSync(fileURLToPath(new URL(`../../../../${name}`, import.meta.url)), "utf8").replace(/\r\n/g, "\n");
+const file = (name: string) => readFileSync(fileURLToPath(new URL(`../../../../${name}`, import.meta.url)), "utf8").replaceAll("\r\n", "\n");
 
 export const SHEET_TEXT: string = file("assess/sheet.psv");
 export const SHEET_YOU_TEXT: string = file("assess/sheet-you.psv");

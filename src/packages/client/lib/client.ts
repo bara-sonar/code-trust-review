@@ -1,5 +1,5 @@
 // Tiny SonarQube Web API client that records every endpoint it touches.
-import { compare, get, truthy } from "../../compat/python.ts";
+import { compare, get, rstrip, truthy } from "../../compat/python.ts";
 import { CLOUD_DOCUMENTED_V1, CLOUD_DOCUMENTED_V2 } from "./documented.ts";
 import { nodeTransport, TransportError, trusted, type Headers, type Transport } from "./transport.ts";
 
@@ -21,7 +21,7 @@ export type Params = Record<string, string | number | null | undefined>;
 
 /** scheme://netloc/path as written, without normalising what the person typed. */
 function split(url: string) {
-  const m = /^(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\/([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/.exec(url);
+  const m = /^(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\/([^/?#]*)((?:\/[^?#]*)?)(\?[^#]*)?(#.*)?$/.exec(url);
   if (!m) return null;
   const [, scheme = "", netloc, path, query = "", fragment = ""] = m;
   const userinfo = netloc.slice(0, netloc.lastIndexOf("@") + 1);
@@ -38,7 +38,7 @@ export function hostname(address: string): string | null {
 /** [scheme or null, address] for what a person typed: a bare host or host:port, or a full URL, with any context path.
  *  Throws a RangeError with a plain message. */
 export function parseAddress(typed: string): [string | null, string] {
-  const text = typed.trim().replace(/\/+$/, "");
+  const text = rstrip(typed.trim(), "/");
   const explicit = text.includes("://");
   const parts = split(explicit ? text : "//" + text);
   if (!parts || !/^\d*$/.test(parts.port) || Number(parts.port) > 65535 || (explicit && !["http", "https"].includes(parts.scheme))
@@ -68,13 +68,13 @@ export class Client {
   private transport: Transport;
 
   constructor(url: string, token: string | null, { org = null, caFile = null, timeout = 60, apiUrl = null, transport = nodeTransport }: ClientOptions = {}) {
-    this.url = url.replace(/\/+$/, "");
+    this.url = rstrip(url, "/");
     const parts = split(this.url);
     if (!parts || !["http", "https"].includes(parts.scheme) || !parts.netloc) {
       throw new RangeError(`URL must start with http:// or https://, got '${url}'`);
     }
     // SonarQube Cloud's newer API lives on api.<host>
-    this.apiUrl = (apiUrl || `${parts.scheme}://api.${parts.netloc}${parts.path}`).replace(/\/+$/, "");
+    this.apiUrl = rstrip(apiUrl || `${parts.scheme}://api.${parts.netloc}${parts.path}`, "/");
     this.token = token;
     this.org = org;
     this.timeout = timeout;
@@ -141,7 +141,8 @@ export class Client {
   async paged<T = Item>(path: string, key: string, refs = "", options: Params = {}): Promise<T[] | null> {
     const { ps = 500, cap = 20000, ...params } = options;
     const out: T[] = [];
-    for (let p = 1; out.length < Number(cap); p++) {
+    let p = 1;
+    while (out.length < Number(cap)) {
       const d = await this.get(path, refs, { p, ps, ...params });
       if (!d || !(key in d)) {
         if (p === 1) return null;
@@ -151,6 +152,7 @@ export class Client {
       out.push(...items);
       const paging = (truthy(d.paging) ? d.paging : d) as { total?: number };
       if (out.length >= Number(get(paging, "total", out.length)) || !items.length) break;
+      p++;
     }
     return out;
   }

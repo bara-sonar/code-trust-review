@@ -474,7 +474,7 @@ describe("additional details", () => {
   test("invalid values are rejected before anything is sent", async () => {
     for (const answers of [[1], { "1.1": { answer: "Yes" } }, { "7.4": "Yes" }, { "7.4": { answer: "Maybe" } }, { "7.4": { score: 1 } },
       { "7.2": { answer: "Copilot" } }, { "7.4": { notes: "x".repeat(501) } }, { "7.2": { answer: 5 } },
-      { "7.2": { notes: "\ud800" } }, { "7.2": { answer: TOKEN } }, { "7.4": { notes: TOKEN } }]) {
+      { "7.2": { notes: String.fromCharCode(0xd800) } }, { "7.2": { answer: TOKEN } }, { "7.4": { notes: TOKEN } }]) {
       const [code, body] = await post("/api/run", form({ answers }));
       assert.equal(code, 400, JSON.stringify(answers));
       assert.ok(!body.error.includes(TOKEN));

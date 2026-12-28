@@ -6,7 +6,7 @@ import { basics, buildTables, facts, platformNotes } from "../../checks/facts.ts
 import { Review } from "../../checks/review.ts";
 import type { Client } from "../../client/client.ts";
 import { collect, type Hooks } from "../../collect/collect.ts";
-import { truthy } from "../../compat/python.ts";
+import { strip, truthy } from "../../compat/python.ts";
 import { collectionTime } from "../../compat/time.ts";
 import { PROMPTS, QUESTIONS } from "../../content/sheet.ts";
 import { reviewData, type ReviewData } from "../../model/data.ts";
@@ -20,7 +20,7 @@ import { answersToml, EXAMPLE, parseToml } from "../../toml/toml.ts";
 
 /** A safe folder name for a customer name: never "..", "." or a path. */
 export function folderName(customer: string): string {
-  return customer.replace(/[^\p{L}\p{N}_.-]+/gu, "_").replace(/^[ .]+|[ .]+$/g, "") || "customer";
+  return strip(customer.replace(/[^\p{L}\p{N}_.-]+/gu, "_"), " .") || "customer";
 }
 
 /** Write through a temporary file, so an interrupted save cannot leave half a file. */
@@ -31,7 +31,7 @@ function replaceFile(path: string, text: string) {
 
 /** As Python writes it: indented by one, non-ASCII escaped. */
 export function saveData(data: unknown, out: string) {
-  const json = JSON.stringify(data, null, 1).replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  const json = JSON.stringify(data, null, 1).replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.codePointAt(0)!.toString(16).padStart(4, "0"));
   replaceFile(join(out, "data.json"), json);
 }
 

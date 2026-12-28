@@ -6,8 +6,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inside as insideRepo } from "./inside.mjs";
 
-const SRC = resolve(process.argv[2] ?? fileURLToPath(new URL("../src", import.meta.url)));
+const SRC = insideRepo(process.argv[2] ?? fileURLToPath(new URL("../src", import.meta.url)));
 const files = readdirSync(SRC, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts")).map((f) => join(SRC, f));
 const parts = (file) => relative(SRC, file).split(sep);
 const where = (file) => {
@@ -19,7 +20,7 @@ const where = (file) => {
 const graph = new Map();
 const problems = [];
 for (const file of files) {
-  const imports = [...readFileSync(file, "utf8").matchAll(/^(?:import|export)\b[^"';]*?["'](\.[^"']+)["']|\bimport\(\s*["'](\.[^"']+)["']\s*\)/gm)]
+  const imports = [...readFileSync(file, "utf8").matchAll(/(?:^(?:import|export)\b[^"';]*?["'](\.[^"']+)["'])|(?:\bimport\(\s*["'](\.[^"']+)["']\s*\))/gm)]
     .map((m) => resolve(dirname(file), m[1] ?? m[2]));
   graph.set(file, imports);
   const from = where(file);

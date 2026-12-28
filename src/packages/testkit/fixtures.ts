@@ -35,7 +35,7 @@ export function acme(): any {
     lastConnectionDate: i % 3 ? "2025-06-20T00:00:00+0000" : "2024-01-01T00:00:00+0000" }));
   return data({
     status: { version: "2025.1" }, sysinfo: { System: { Edition: "Enterprise" } }, upgrades: { installedVersionActive: true, upgrades: [] },
-    alm: { github: [{ key: "gh" }] }, bindings: Array(20).fill(1), projects, measures, lang_loc: { java: 400000 }, main_langs: ["java"],
+    alm: { github: [{ key: "gh" }] }, bindings: new Array(20).fill(1), projects, measures, lang_loc: { java: 400000 }, main_langs: ["java"],
     plugins: [], settings: { "sonar.forceAuthentication": "true" }, users, webhooks: [],
     templates: { permissionTemplates: [{ name: "Default" }, { name: "Teams", projectKeyPattern: "acme_.*" }] },
     gates: [gate("Sonar way", { isDefault: true, isBuiltIn: true, caycStatus: "compliant" }),

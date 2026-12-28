@@ -53,6 +53,26 @@ function need<T extends object, K extends keyof T>(object: T | null | undefined,
 
 const newConditions = (g: Partial<Gate>) => list<Condition>(g.conditions).filter((c) => c.metric.startsWith("new_"));
 
+/** Why a condition can never fail, or null. */
+function neverFails(c: Condition): string | null {
+  const m = c.metric;
+  const e = Number(or(get(c, "error", 0), 0));
+  if ((m.endsWith("coverage") && c.op === "LT" && e <= 0) || (m.includes("hotspots_reviewed") && e <= 0)) return `${m} < 0% never fails`;
+  return m.includes("duplicated_lines_density") && e >= 100 ? `${m} > 100% never fails` : null;
+}
+
+/** Placeholder or inconsistent conditions of one custom gate. */
+function gateIssues(g: Gate): string[] {
+  const by = new Map(list<Condition>(g.conditions).map((c) => [c.metric, c]));
+  const issues = [...by.values()].map(neverFails).filter((x) => x !== null).map((x) => `'${g.name}': ${x}`);
+  for (const prefix of ["new_", ""]) {
+    const sec = by.get(prefix + "security_rating");
+    const rel = by.get(prefix + "reliability_rating");
+    if (sec && rel && Number(need(sec, "error")) > Number(need(rel, "error"))) issues.push(`'${g.name}': security rating is looser than reliability`);
+  }
+  return issues;
+}
+
 export class Review {
   private questions: Question[];
   private d: ReviewData;
@@ -401,20 +421,13 @@ export class Review {
 
   q2_3(): Finding {
     if (!(truthy(this.d.perm_groups) || truthy(this.d.perm_users))) return [null, "Global permissions not readable with this token."];
-    const size = new Map<string, number>(list(this.d.groups).map((g) => [g.name, get(g, "membersCount", 0) as number]));
     const parts: string[] = [];
     const problems: string[] = [];
     const labels = [["admin", "Administer System"], ["gateadmin", "Quality Gate admin"], ["profileadmin", "Quality Profile admin"], ["scan", "Execute Analysis"]];
     for (const [perm, label] of labels) {
       const [g, u] = this.holders(perm);
       parts.push(`${label}: ${who(g, u, 4)}`);
-      if (lower(g).includes("anyone")) problems.push(`${label} is granted to Anyone (unauthenticated)`);
-      if (perm !== "scan" && everyone(g)) problems.push(`${label} is granted to every user`);
-      if (perm === "admin") {
-        const n = g.reduce((sum, x) => sum + (size.get(x) ?? 0), 0) + u.length;
-        if (n > 10) problems.push(`${n} people can administer the system`);
-      }
-      if (perm === "scan" && everyone(g)) problems.push("Execute Analysis is granted to every user rather than CI service accounts");
+      problems.push(...this.permissionProblems(perm, label, g, u));
     }
     let ev = parts.join("; ") + ".";
     const unsized = this.holders("admin")[0].length > 0 && !truthy(this.d.groups);
@@ -422,6 +435,20 @@ export class Review {
     if (!problems.length) return [unsized ? "Partial" : "Yes", ev];
     const severe = problems.filter((p) => !p.includes("Execute Analysis is granted to every user"));
     return [severe.length ? "No" : "Partial", ev + " Issues: " + problems.join("; ") + "."];
+  }
+
+  /** What is wrong with who holds one global permission (groups g, users u). */
+  private permissionProblems(perm: string, label: string, g: string[], u: string[]): string[] {
+    const problems: string[] = [];
+    if (lower(g).includes("anyone")) problems.push(`${label} is granted to Anyone (unauthenticated)`);
+    if (perm !== "scan" && everyone(g)) problems.push(`${label} is granted to every user`);
+    if (perm === "admin") {
+      const size = new Map<string, number>(list(this.d.groups).map((x) => [x.name, get(x, "membersCount", 0) as number]));
+      const n = g.reduce((total, x) => total + (size.get(x) ?? 0), 0) + u.length;
+      if (n > 10) problems.push(`${n} people can administer the system`);
+    }
+    if (perm === "scan" && everyone(g)) problems.push("Execute Analysis is granted to every user rather than CI service accounts");
+    return problems;
   }
 
   q2_4(): Finding {
@@ -461,7 +488,7 @@ export class Review {
     const keys: string[] = this.projects.map((p) => p.key);
     if (keys.length < 5) return ["N/A", keys.length ? `Only ${keys.length} projects: too few to judge a convention.` : "No projects yet: nothing to judge."];
     // the shape of a key: its separator characters, and whether it has upper case
-    const shape = (k: string) => JSON.stringify([distinct([...k.replace(/[A-Za-z0-9]/g, "")]).sort().join(""), k !== k.toLowerCase()]);
+    const shape = (k: string) => JSON.stringify([distinct([...k.replace(/[A-Za-z0-9]/g, "")]).sort(compare).join(""), k !== k.toLowerCase()]);
     const [[common, n]] = mostCommon(count(keys.map(shape)));
     const [seps, upper] = JSON.parse(common);
     const r = share(n, keys.length);
@@ -557,22 +584,7 @@ export class Review {
   q3_4(): Finding {
     if (!this.gates.length) return [null, "Quality gates not readable."];
     if (!this.customGates.length) return ["N/A", "No custom gates."];
-    const issues: string[] = [];
-    for (const g of this.customGates) {
-      const by = new Map(list(g.conditions).map((c) => [c.metric, c]));
-      for (const c of by.values()) {
-        const m = c.metric;
-        const e = Number(or(get(c, "error", 0), 0));
-        if (m.endsWith("coverage") && c.op === "LT" && e <= 0) issues.push(`'${g.name}': ${m} < 0% never fails`);
-        if (m.includes("hotspots_reviewed") && e <= 0) issues.push(`'${g.name}': ${m} < 0% never fails`);
-        if (m.includes("duplicated_lines_density") && e >= 100) issues.push(`'${g.name}': ${m} > 100% never fails`);
-      }
-      for (const prefix of ["new_", ""]) {
-        const sec = by.get(prefix + "security_rating");
-        const rel = by.get(prefix + "reliability_rating");
-        if (sec && rel && Number(need(sec, "error")) > Number(need(rel, "error"))) issues.push(`'${g.name}': security rating is looser than reliability`);
-      }
-    }
+    const issues = this.customGates.flatMap(gateIssues);
     if (issues.length) {
       const affected = distinct(issues.map((i) => i.split(":")[0])).length;
       return [affected >= this.customGates.length / 2 ? "No" : "Partial", "Placeholder or inconsistent conditions: " + names(issues, 8) + "."];
@@ -735,7 +747,7 @@ export class Review {
       return ["No", this.projects.length ? "No project has ever been analysed." : "No project has ever been analysed: the organisation has 0 projects."];
     }
     const week = ages.filter((a) => a <= 7).length;
-    const latest = ages.reduce((a, b) => Math.min(a, b));
+    const latest = ages.reduce((a, b) => Math.min(a, b), Infinity);
     return [latest <= 3 ? "Yes" : latest <= 14 ? "Partial" : "No", `Most recent analysis ${latest} day(s) ago; ${week} projects analysed in the last 7 days.`];
   }
 
@@ -746,10 +758,7 @@ export class Review {
     const byValue = (a: [number, string], b: [number, string]) => b[0] - a[0] || compare(b[1], a[1]);
     const sizes = m.map(([k, v]): [number, string] => [int(or(v.ncloc, 0)), k]).sort(byValue);
     const huge = sizes.filter(([n]) => n >= 500_000);
-    const dur = new Map<string, number>();
-    const longest = (key: string, ms: number) => dur.set(key, Math.max(dur.get(key) ?? 0, ms));
-    for (const t of list(this.d.ce)) if (truthy(t.executionTimeMs) && truthy(t.componentKey)) longest(t.componentKey!, t.executionTimeMs!);
-    for (const s of this.sample) if (truthy(s.durations)) longest(s.key, s.durations!.reduce((a, b) => Math.max(a, b)));
+    const dur = this.longestAnalyses();
     const slow = [...dur].map(([k, v]): [number, string] => [v / 60000, k]).sort(byValue).slice(0, 3);
     let ev = huge.length ? `${huge.length} project(s) over 500k LOC (${names(huge.map(([n, k]) => `${k} ${commas(n)}`), 4)}).`
       : `No project over 500k LOC (largest: ${sizes[0][1]} ${commas(sizes[0][0])}).`;
@@ -758,6 +767,15 @@ export class Review {
     if (huge.length && !dur.size) return [null, ev + " No analysis durations were readable, so performance cannot be judged."];
     const worst = slow.length ? slow[0][0] : 0;
     return [worst > 30 ? "No" : worst > 15 ? "Partial" : "Yes", ev];
+  }
+
+  /** The longest server-side processing of each project, in milliseconds. */
+  private longestAnalyses(): Map<string, number> {
+    const dur = new Map<string, number>();
+    const longest = (key: string, ms: number) => dur.set(key, Math.max(dur.get(key) ?? 0, ms));
+    for (const t of list(this.d.ce)) if (truthy(t.executionTimeMs) && truthy(t.componentKey)) longest(t.componentKey!, t.executionTimeMs!);
+    for (const s of this.sample) if (truthy(s.durations)) longest(s.key, s.durations!.reduce((a, b) => Math.max(a, b), -Infinity));
+    return dur;
   }
 
   q5_4(): Finding {

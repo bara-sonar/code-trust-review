@@ -1,14 +1,15 @@
 // Re-scores every saved review in out/ with Python and with TypeScript and compares the results.
-// Works on temporary copies: nothing under out/ is changed. Usage: npm run parity [-- folder-with-reviews]
+// Works on temporary copies: nothing under out/ is changed. Usage: npm run parity [-- folder-with-reviews, inside the repository]
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { inside } from "./inside.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const out = resolve(process.argv[2] ?? join(root, "out"));
+const out = inside(process.argv[2] ?? join(root, "out"));
 const venv = join(root, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
 const python = [existsSync(venv) ? venv : "python3", join(root, "review.py")];
 const typescript = [process.execPath, join(root, "dist", "code-trust-review.mjs")];

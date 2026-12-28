@@ -2,6 +2,7 @@
 // Runs in the browser, for the served report and the saved one; only how an answer is kept differs.
 /// <reference lib="dom" />
 import type { PageUpdate } from "./page.ts";
+import { tableFilters } from "./picker.ts";
 
 export type Values = Record<string, string | boolean> & { ref: string; reset: boolean };
 export type Saved = { update?: PageUpdate; error?: string };
@@ -12,6 +13,7 @@ const PAUSE = 600;
 const SECTIONS = ["overview", "maturity", "domains", "plan"] as const;
 
 export function autosave(save: (values: Values) => Promise<Saved>) {
+  const filters = tableFilters();
   const kept = new Map<string, string>(); // what was last saved per question, so that nothing is saved twice
   const waiting = new Map<HTMLFormElement, ReturnType<typeof setTimeout>>();
   let queue: Promise<unknown> = Promise.resolve(); // one save at a time, in the order typed
@@ -55,12 +57,10 @@ export function autosave(save: (values: Values) => Promise<Saved>) {
     const focused = document.activeElement;
     const before = focused?.getBoundingClientRect().top;
     for (const id of SECTIONS) {
-      const filters = [...document.getElementById(id)!.querySelectorAll<HTMLInputElement>(".colfilters input,.colfilters select")].map((c) => c.value);
       document.getElementById(id)!.outerHTML = update.sections[id];
-      const section = document.getElementById(id)!;
-      section.querySelectorAll<HTMLInputElement>(".colfilters input,.colfilters select").forEach((c, i) => (c.value = filters[i] ?? ""));
-      wire(section);
+      wire(document.getElementById(id)!);
     }
+    filters.refresh();
     document.querySelector("footer")!.outerHTML = update.sections.footer;
     document.getElementById("results")!.textContent = update.data;
     for (const [domain, html] of Object.entries(update.heads)) document.querySelector(`[data-head="${domain}"]`)!.innerHTML = html;
