@@ -6,6 +6,52 @@ const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"'
 const decode = (text: string) => text.replace(/&(amp|lt|gt|quot|#x27|#39);/g, (_, name) => ENTITIES[name]);
 
 type Node = Element | string;
+type Token = { text: string } | { close: boolean; tag: string; rest: string };
+
+/** The words of a descendant selector: split at spaces that are not inside [brackets]. */
+function words(selector: string): string[] {
+  const out = [""];
+  let inside = false;
+  for (const c of selector) {
+    if (c === "[") inside = true;
+    else if (c === "]") inside = false;
+    if (!inside && " \t\n".includes(c)) out.push("");
+    else out[out.length - 1] += c;
+  }
+  return out.filter(Boolean);
+}
+
+/** Where the tag that goes on at `from` ends: its ">", skipping quoted values. */
+function tagEnd(html: string, from: number): number {
+  let quote = "";
+  for (let at = from; at < html.length; at++) {
+    const c = html[at];
+    if (quote) quote = c === quote ? "" : quote;
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === ">") return at;
+  }
+  return html.length;
+}
+
+/** The text and tags of a piece of HTML, read once from left to right. */
+function* tokens(html: string): Generator<Token> {
+  let at = 0;
+  while (at < html.length) {
+    if (html[at] !== "<") {
+      const next = html.indexOf("<", at);
+      const end = next < 0 ? html.length : next;
+      yield { text: html.slice(at, end) };
+      at = end;
+      continue;
+    }
+    const end = tagEnd(html, at + 1);
+    const close = html[at + 1] === "/";
+    const body = html.slice(at + (close ? 2 : 1), end);
+    const tag = /^[a-zA-Z][\w-]*/.exec(body)?.[0];
+    if (tag) yield { close, tag, rest: body.slice(tag.length) };
+    at = end + 1;
+  }
+}
 export type Event = { type: string; target: Element; key?: string; defaultPrevented: boolean; preventDefault: () => void };
 
 export class Element {
@@ -86,13 +132,15 @@ export class Element {
   get isConnected(): boolean {
     return this === this.owner.document.body || Boolean(this.parent?.isConnected);
   }
-  scrollIntoView() {}
+  scrollIntoView() {
+    // there is nothing to scroll: the tests only need the call to work
+  }
   getBoundingClientRect() {
     return { top: 100, bottom: 120, left: 40, right: 60 };
   }
 
   private is(compound: string): boolean {
-    const parts = compound.match(/^[a-z0-9]+|\.[\w-]+|#[\w.-]+|\[[\w-]+(?:=["']?[^\]"']*["']?)?\]/gi) ?? [];
+    const parts = compound.match(/(?:^[a-z0-9]+)|\.[\w-]+|#[\w.-]+|\[[\w-]+(?:=["']?[^\]"']*["']?)?\]/gi) ?? [];
     return parts.every((part) => {
       if (part[0] === ".") return this.className.split(" ").includes(part.slice(1));
       if (part[0] === "#") return this.id === part.slice(1);
@@ -103,7 +151,7 @@ export class Element {
   }
   matches(selector: string): boolean {
     return selector.split(",").some((one) => {
-      const chain = one.match(/(?:[^\s[\]]|\[[^\]]*\])+/g) ?? [];
+      const chain = words(one);
       if (!this.is(chain.pop()!)) return false;
       let up = this.parent;
       while (chain.length && up) {
@@ -144,19 +192,21 @@ export class Page {
 
   parse(html: string, into: Element) {
     let at = into;
-    for (const [, close, tag, rest, text] of html.matchAll(/<(\/?)([a-zA-Z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|([^<]+)/g)) {
-      if (text !== undefined) at.childNodes.push(decode(text));
-      else if (close) {
-        if (at !== into && at.tagName === tag.toUpperCase()) at = at.parent!;
-      } else {
-        const element = at.appendChild(new Element(this, tag));
-        for (const [, name, double, single] of rest.matchAll(/([\w:-]+)(?:=(?:"([^"]*)"|'([^']*)'))?/g)) {
-          element.attributes[name] = decode(double ?? single ?? "");
-        }
-        element.value = element.attributes.value ?? "";
-        if (!VOID.has(tag.toLowerCase()) && !rest.endsWith("/")) at = element;
-      }
+    for (const token of tokens(html)) {
+      if ("text" in token) at.childNodes.push(decode(token.text));
+      else if (!token.close) at = this.open(at, token.tag, token.rest);
+      else if (at !== into && at.tagName === token.tag.toUpperCase()) at = at.parent!;
     }
+  }
+
+  /** Add the element of an opening tag, and return where what follows belongs. */
+  private open(at: Element, tag: string, rest: string): Element {
+    const element = at.appendChild(new Element(this, tag));
+    for (const [, name, double, single] of rest.matchAll(/([\w:-]+)(?:=(?:"([^"]*)"|'([^']*)'))?/g)) {
+      element.attributes[name] = decode(double ?? single ?? "");
+    }
+    element.value = element.attributes.value ?? "";
+    return VOID.has(tag.toLowerCase()) || rest.endsWith("/") ? at : element;
   }
 
   private fire(type: string, target: Element, key?: string): Event {

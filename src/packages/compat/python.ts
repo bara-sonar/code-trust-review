@@ -46,10 +46,13 @@ export function general(x: number): string {
 
 /** `f"{n:,}"` */
 export function commas(n: number): string {
-  const [, sign, digits, rest] = /^(-?)(\d*)(.*)$/s.exec(String(n))!;
-  let whole = digits;
-  for (let at = digits.length - 3; at > 0; at -= 3) whole = `${whole.slice(0, at)},${whole.slice(at)}`;
-  return sign + whole + rest;
+  const text = String(n);
+  const start = text.startsWith("-") ? 1 : 0;
+  let end = start;
+  while (end < text.length && text[end] >= "0" && text[end] <= "9") end++;
+  let whole = text.slice(start, end);
+  for (let at = whole.length - 3; at > 0; at -= 3) whole = `${whole.slice(0, at)},${whole.slice(at)}`;
+  return text.slice(0, start) + whole + text.slice(end);
 }
 
 /** `s.rstrip(chars)`. A loop, because a regex such as /x+$/ backtracks badly on long runs. */

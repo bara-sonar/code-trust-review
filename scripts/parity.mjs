@@ -1,15 +1,14 @@
 // Re-scores every saved review in out/ with Python and with TypeScript and compares the results.
-// Works on temporary copies: nothing under out/ is changed. Usage: npm run parity [-- folder-with-reviews, inside the repository]
+// Works on temporary copies: nothing under out/ is changed. Usage: npm run parity [-- name-of-one-review]
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { inside } from "./inside.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const out = inside(process.argv[2] ?? join(root, "out"));
+const out = join(root, "out");
 const venv = join(root, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
 const python = [existsSync(venv) ? venv : "python3", join(root, "review.py")];
 const typescript = [process.execPath, join(root, "dist", "code-trust-review.mjs")];
@@ -27,7 +26,14 @@ function rescore([command, script], name, side) {
     results: JSON.parse(/id='results'>(.*?)<\/script>/s.exec(page)[1]) };
 }
 
-const names = readdirSync(out).filter((name) => existsSync(join(out, name, "data.json"))).sort();
+const reviews = readdirSync(out).filter((name) => existsSync(join(out, name, "data.json"))).sort();
+// A name given on the command line only selects among the folders found: it never becomes part of a path.
+const wanted = process.argv[2];
+const names = reviews.filter((name) => wanted === undefined || name === wanted);
+if (wanted !== undefined && !names.length) {
+  console.error(`no review of that name in out/; there is: ${reviews.join(", ")}`);
+  process.exit(1);
+}
 let different = 0;
 for (const name of names) {
   const [a, b] = [rescore(python, name, "python"), rescore(typescript, name, "typescript")];

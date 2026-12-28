@@ -83,6 +83,14 @@ export function parseToml(source: string): TomlTable {
     if (c < " " && c !== "\t" && c !== "\n") fail("Illegal character in a string");
   };
 
+  /** Past the closing quotes of a multi-line string: any quotes beyond the three belong to it. */
+  const closing = (quote: string): string => {
+    let extra = "";
+    at += 3;
+    while (text[at] === quote) { extra += quote; at++; }
+    return extra;
+  };
+
   const string = (): string => {
     const quote = text[at];
     const multi = eat(quote.repeat(3));
@@ -91,11 +99,7 @@ export function parseToml(source: string): TomlTable {
     let out = "";
     for (;;) {
       if (at >= text.length) fail("Unterminated string");
-      if (multi && text.startsWith(quote.repeat(3), at)) {
-        at += 3;
-        while (text[at] === quote) { out += quote; at++; }
-        return out;
-      }
+      if (multi && text.startsWith(quote.repeat(3), at)) return out + closing(quote);
       const c = text[at++];
       if (!multi && c === quote) return out;
       allowed(c, multi);

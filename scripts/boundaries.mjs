@@ -6,9 +6,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { inside as insideRepo } from "./inside.mjs";
 
-const SRC = insideRepo(process.argv[2] ?? fileURLToPath(new URL("../src", import.meta.url)));
+const SRC = resolve(fileURLToPath(new URL("../src", import.meta.url)));
 const files = readdirSync(SRC, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts")).map((f) => join(SRC, f));
 const parts = (file) => relative(SRC, file).split(sep);
 const where = (file) => {
