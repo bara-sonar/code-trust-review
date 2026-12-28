@@ -118,9 +118,10 @@ class Basics(unittest.TestCase):
 class IdeAdoption(unittest.TestCase):
     def test_active_users_are_counted_from_either_sign_in_field(self):
         users = [{"lastConnectionDate": "2025-06-29T00:00:00+0000", "sonarLintLastConnectionDate": "2025-06-29T00:00:00+0000"},
+                 {"sonarQubeLastConnectionDate": "2025-06-29T00:00:00+0000", "sonarLintLastConnectionDate": None},
                  {"sonarQubeLastConnectionDate": "2025-06-29T00:00:00+0000", "sonarLintLastConnectionDate": None}]
         answer, evidence = Review(data(users=users)).run()["1.10"]
-        self.assertTrue(evidence.startswith("1 of 2 active users"), evidence)
+        self.assertTrue(evidence.startswith("1 of 3 active users"), evidence)
 
 
 class UnknownGateConditions(unittest.TestCase):
@@ -202,7 +203,163 @@ class PortfolioEditions(unittest.TestCase):
             self.assertEqual(answers(d)["6.2"], "N/A", edition)
 
 
+def got(d, ref, **kw):
+    return Review(d, **kw).run()[ref]
+
+
+RECENT = "2025-06-20T00:00:00+0000"
+OLD = "2024-01-01T00:00:00+0000"
+
+
+class AdoptionWithoutFlags(unittest.TestCase):
+    def test_active_accounts_score_adoption_without_developers(self):
+        users = [{"lastConnectionDate": RECENT}] * 7 + [{"lastConnectionDate": OLD}] * 3
+        answer, evidence = got(data(users=users), "1.2")
+        self.assertEqual(answer, "Yes")
+        self.assertIn("7 during the last 90", evidence)
+
+    def test_without_sign_in_dates_it_is_left_out(self):
+        self.assertIsNone(got(data(users=[{"login": "a"}]), "1.2")[0])
+
+    def test_coverage_uses_the_share_analysed_in_the_last_30_days_and_says_so(self):
+        d = data(projects=[project("a"), project("b", last=OLD)])
+        answer, evidence = got(d, "1.3")
+        self.assertEqual(answer, "Partial")
+        self.assertIn("last 30 days", evidence)
+        self.assertEqual(got(d, "1.3", repos=2)[0], "Yes")
+
+
+class Notifications(unittest.TestCase):
+    def test_webhooks_global_or_per_project(self):
+        self.assertEqual(got(data(webhooks=[{}]), "1.8")[0], "Yes")
+        self.assertEqual(got(data(webhooks=[], sample=[sampled(webhooks=[{}])]), "1.8")[0], "Yes")
+
+    def test_no_webhooks_depends_on_the_devops_binding(self):
+        self.assertEqual(got(data(webhooks=[], alm={"github": [{}]}, sample=[sampled()]), "1.8")[0], "Partial")
+        self.assertEqual(got(data(webhooks=[], alm={}), "1.8")[0], "No")
+
+    def test_unreadable_webhooks_are_left_out(self):
+        self.assertIsNone(got(data(webhooks=None), "1.8")[0])
+
+
+class IdeSignals(unittest.TestCase):
+    def test_token_names_are_a_labelled_proxy(self):
+        answer, evidence = got(data(users=[{"login": "a"}], ide_tokens={"checked": 10, "ide": 4}), "1.10")
+        self.assertEqual(answer, "Yes")
+        self.assertIn("proxy", evidence)
+
+    def test_no_signal_is_honest_about_it(self):
+        answer, evidence = got(data(users=[{"login": "a"}]), "1.10")
+        self.assertIsNone(answer)
+        self.assertIn("no honest signal", evidence)
+
+
+class ReportingSignals(unittest.TestCase):
+    views = [{"qualifier": "VW", "analysisDate": RECENT}]
+
+    def test_portfolios_and_webhooks_both_present(self):
+        d = data(views=self.views, webhooks=[{}])
+        self.assertEqual(got(d, "1.11")[0], "Yes")
+        self.assertEqual(got(d, "6.3")[0], "Yes")
+        self.assertEqual(got(d, "6.4")[0], "Yes")
+
+    def test_nothing_in_use_reads_as_no(self):
+        self.assertEqual(got(data(views=[], webhooks=[]), "1.11")[0], "No")
+
+    def test_stale_portfolios_are_not_effective_reporting(self):
+        self.assertEqual(got(data(views=[{"qualifier": "VW", "analysisDate": OLD}]), "6.4")[0], "No")
+
+    def test_undated_portfolios_and_no_webhooks_are_left_out(self):
+        self.assertIsNone(got(data(views=[{"qualifier": "VW"}]), "6.4")[0])
+        self.assertIsNone(got(data(webhooks=[]), "6.3")[0])
+
+
+class OtherToolsAndPlugins(unittest.TestCase):
+    plugins = [{"name": "Extra", "key": "extra", "type": "EXTERNAL", "version": "1"}]
+
+    def test_external_issue_imports_and_plugins_count_as_other_tools(self):
+        self.assertEqual(got(data(external_issues={"external_eslint": 12}), "1.12")[0], "Yes")
+        self.assertEqual(got(data(plugins=self.plugins), "1.12")[0], "Yes")
+        self.assertIsNone(got(data(rule_repos=[{"key": "java"}], plugins=[]), "1.12")[0])
+
+    def test_plugin_with_no_active_rules_is_noise(self):
+        answer, evidence = got(data(plugins=self.plugins, plugin_rules={"extra": 0}), "2.9")
+        self.assertEqual(answer, "No")
+        self.assertIn("candidates for removal", evidence)
+        self.assertEqual(got(data(plugins=self.plugins, plugin_rules={"extra": 12}), "2.9")[0], "Yes")
+
+    def test_unmatched_plugin_is_left_out_and_who_installed_is_never_answered(self):
+        self.assertIsNone(got(data(plugins=self.plugins, plugin_rules={"extra": None}), "2.9")[0])
+        answer, evidence = got(data(plugins=self.plugins, plugin_updates=["extra"]), "2.8")
+        self.assertIsNone(answer)
+        self.assertIn("update available", evidence)
+
+
+class GateLevels(unittest.TestCase):
+    def d(self, strict):
+        return data(projects=[project(f"p{i}") for i in range(20)],
+                    gates=[gate("Sonar way", default=True, built_in=True), gate("Strict", projects=[f"p{i}" for i in range(strict)])])
+
+    def test_a_deliberate_split_is_a_yes(self):
+        self.assertEqual(got(self.d(6), "3.9")[0], "Yes")
+
+    def test_a_single_exception_is_partial(self):
+        self.assertEqual(got(self.d(1), "3.9")[0], "Partial")
+
+    def test_one_gate_for_everything_is_a_no(self):
+        self.assertEqual(got(self.d(0), "3.9")[0], "No")
+
+
+class AiAndSca(unittest.TestCase):
+    def test_ai_signals(self):
+        self.assertEqual(got(data(settings={"sonar.ai.suggestions.enabled": "ENABLED_FOR_ALL_PROJECTS"}), "7.1")[0], "Yes")
+        self.assertEqual(got(data(gates=[gate("g", default=True, isAiCodeSupported=True)]), "7.5")[0], "Yes")
+        self.assertEqual(got(data(projects=[dict(project("a"), containsAiCode=True)]), "7.1")[0], "Yes")
+
+    def test_no_signal_means_unused_awareness_but_unknown_usage(self):
+        d = data(settings={}, gates=[gate("g", default=True)])
+        self.assertEqual(got(d, "7.5")[0], "No")
+        self.assertIsNone(got(d, "7.1")[0])
+
+    def test_community_has_no_ai_features(self):
+        self.assertEqual(got(data(sysinfo={"System": {"Edition": "Community"}}), "7.5")[0], "N/A")
+
+    def test_sca_enabled_or_not_detected(self):
+        self.assertEqual(got(data(features=["sca"]), "8.1")[0], "Yes")
+        self.assertIsNone(got(data(features=[]), "8.1")[0])
+
+    def test_interview_only_questions_never_get_an_answer(self):
+        for ref in ("7.2", "7.3", "7.4", "7.6", "8.2", "8.3", "8.4", "8.5", "8.6"):
+            self.assertIsNone(got(data(), ref)[0], ref)
+
+
+class GateEnforcement(unittest.TestCase):
+    def test_no_wait_flag_is_no_unless_pull_requests_reach_a_bound_platform(self):
+        s = [sampled(qgWait=False, prs=[{}])]
+        self.assertEqual(got(data(sample=s, alm={}), "1.7")[0], "No")
+        self.assertEqual(got(data(sample=s, alm={"github": [{}]}), "1.7")[0], "Partial")
+
+
 # END
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReadableEvidence(unittest.TestCase):
+    def evidence(self, d, ref):
+        return Review(d).run()[ref][1]
+
+    def test_who_reads_naturally(self):
+        from assess.checks import who
+        self.assertEqual(who(["sonar-administrators"], []), "the sonar-administrators group; no individual users")
+        self.assertEqual(who([], []), "no groups; no individual users")
+        self.assertEqual(who(["a", "b"], ["bob"]), "the groups a, b; the user bob")
+
+    def test_no_python_reprs_in_permission_evidence(self):
+        d = data(groups=[{"name": "sonar-administrators", "membersCount": 1}],
+                 perm_groups=[{"name": "sonar-administrators", "permissions": ["admin", "gateadmin", "profileadmin"]}], perm_users=[])
+        for ref in ("1.9", "2.3", "3.8"):
+            ev = self.evidence(d, ref)
+            self.assertNotRegex(ev, r"[\[\]{}]", ref)
+        self.assertIn("the sonar-administrators group; no individual users", self.evidence(d, "1.9"))

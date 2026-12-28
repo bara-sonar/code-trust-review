@@ -1,6 +1,10 @@
 """Pull everything the review needs from a SonarQube Server or Cloud instance into one dict."""
 from concurrent.futures import ThreadPoolExecutor
+from collections import Counter
 from datetime import datetime, timezone
+import re
+
+from .checks import collection_time, days_ago
 
 SETTING_KEYS = [
     "sonar.forceAuthentication", "sonar.exclusions", "sonar.global.exclusions", "sonar.test.exclusions",
@@ -9,14 +13,67 @@ SETTING_KEYS = [
     "sonar.auth.github.enabled", "sonar.auth.gitlab.enabled", "sonar.auth.saml.enabled",
     "sonar.auth.bitbucket.enabled", "sonar.qualitygate.ignoreSmallChanges", "sonar.ai.suggestions.enabled",
 ]
+IDE_TOKEN = re.compile(r"sonar\s?lint|for ide|connected", re.I)
 PROJECT_SETTING_KEYS = ["sonar.exclusions", "sonar.coverage.exclusions", "sonar.cpd.exclusions", "sonar.inclusions"]
 
 
-def collect(c, sample_size=30, log=print):
+def related(plugin_key, repo_key):
+    """A plugin usually ships one rule repository named like itself."""
+    a, b = plugin_key.lower(), repo_key.lower()
+    return a == b or (len(a) >= 4 and (b.startswith(a) or a.startswith(b)))
+
+
+def plugin_updates(c):
+    """Keys of installed plugins the update centre offers a newer version for (None when unreadable)."""
+    r = c.get("api/plugins/updates", "2.8")
+    return None if r is None else [p["key"] for p in r.get("plugins", []) if p.get("updates")]
+
+
+def plugin_rules(c, plugins, repos, profiles):
+    """Active rule count per third-party plugin across the profiles in use; None for a plugin means no
+    rule repository matched it. Returns None when nothing could be read."""
+    ext = [p for p in plugins or [] if p.get("type") == "EXTERNAL"]
+    if not ext or repos is None:
+        return None
+    match = {(p.get("key") or p["name"]): [r["key"] for r in repos if related(p.get("key") or p["name"], r["key"])] for p in ext}
+    wanted = sorted({r for rs in match.values() for r in rs})
+    if not wanted:
+        return {k: None for k in match}
+    counts, read = Counter(), False
+    for p in [p for p in profiles if p.get("isDefault") or p.get("projectCount")][:40]:
+        r = c.get("api/rules/search", "2.9", qprofile=p["key"], activation="true", repositories=",".join(wanted), ps=1, facets="repositories")
+        if r is None:
+            continue
+        read = True
+        for f in r.get("facets", []):
+            if f.get("property") == "repositories":
+                counts.update({v["val"]: v["count"] for v in f.get("values", [])})
+    return {k: (sum(counts[r] for r in rs) if rs else None) for k, rs in match.items()} if read else None
+
+
+def ide_tokens(c, users, now):
+    """How many recently active users hold a token created by SonarQube for IDE (a Connected Mode proxy)."""
+    last = lambda u: u.get("sonarQubeLastConnectionDate") or u.get("lastConnectionDate")
+    logins = [u["login"] for u in users or [] if u.get("login") and (not last(u) or days_ago(last(u), now, 9999) <= 90)][:150]
+    if not logins:
+        return None
+
+    def tokens(login):
+        r = c.get("api/user_tokens/search", "1.10", login=login)
+        return None if r is None else any(IDE_TOKEN.search(t.get("name", "")) for t in r.get("userTokens", []))
+
+    with ThreadPoolExecutor(6) as ex:
+        found = [x for x in ex.map(tokens, logins) if x is not None]
+    return {"checked": len(found), "ide": sum(found)} if found else None
+
+
+def collect(c, sample_size=30, log=print, progress=None):
     """c is a assess.client.Client. Internal endpoints are only used where no public one exists."""
     cloud = bool(c.org)
     d = {"cloud": cloud, "url": c.url, "org": c.org,
          "collectedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S%z")}
+    if c.url.lower().startswith("http://"):
+        d["transport"] = {"scheme": "http", "tried_https": c.tried_https}
     c.load_catalog()
 
     log("instance…")
@@ -56,7 +113,15 @@ def collect(c, sample_size=30, log=print):
     values = c.get("api/settings/values", "2.1,2.5,misc", keys=",".join(SETTING_KEYS))
     d["settings"] = None if values is None else {s["key"]: s.get("value", s.get("values", s.get("fieldValues")))
                                                  for s in values.get("settings", [])}
-    d["webhooks"] = (c.get("api/webhooks/list", "6.3") or {}).get("webhooks")
+    d["webhooks"] = (c.get("api/webhooks/list", "1.8,1.11,6.3") or {}).get("webhooks")
+    d["notifications"] = (c.get("api/notifications/list", "1.8") or {}).get("notifications")
+    d["rule_repos"] = (c.get("api/rules/repositories", "1.12,2.9") or {}).get("repositories")
+    # The external_* rule repositories are built in everywhere; only issues actually imported from them show a tool feeding Sonar.
+    found = c.get("api/issues/search", "1.12", ps=1, facets="rules")
+    facet = next((f for f in (found or {}).get("facets", []) if f.get("property") == "rules"), None)
+    d["external_issues"] = None if facet is None else {
+        repo: sum(v["count"] for v in facet["values"] if v["val"].split(":")[0] == repo)
+        for repo in sorted({v["val"].split(":")[0] for v in facet["values"] if v["val"].startswith("external_")})}
 
     log("permissions…")
     d["groups"] = c.paged("api/user_groups/search", "groups", "1.9,2.3,2.5")
@@ -147,6 +212,10 @@ def collect(c, sample_size=30, log=print):
                 continue  # no delta: the review leaves the question pending
             deltas[p["key"]] = {"missing": len(base - mine), "extra": len(mine - base), "sonarWay": len(base)}
     d["profile_deltas"] = deltas
+    if not cloud:
+        d["plugin_updates"] = plugin_updates(c)
+        d["plugin_rules"] = plugin_rules(c, d.get("plugins"), d["rule_repos"], profiles)
+        d["ide_tokens"] = ide_tokens(c, d.get("users"), collection_time(d["collectedAt"]))
 
     log("portfolios & applications…")
     d["views"] = None
@@ -157,6 +226,8 @@ def collect(c, sample_size=30, log=print):
             for v in vw:
                 if v.get("qualifier") == "VW":
                     v["selectionMode"] = (c.get("api/views/show", "6.2", key=v["key"]) or {}).get("selectionMode")
+            for v in vw[:25]:  # freshness: when the portfolio or application was last refreshed
+                v["analysisDate"] = ((c.get("api/components/show", "1.11,6.4", component=v["key"]) or {}).get("component") or {}).get("analysisDate")
         d["ncd"] = c.get("api/new_code_periods/show", "5.4")
         d["ce"] = (c.get("api/ce/activity", "5.3,misc", ps=500, status="SUCCESS,FAILED", type="REPORT") or {}).get("tasks")
 
@@ -170,6 +241,8 @@ def collect(c, sample_size=30, log=print):
         s["prs"] = (c.get("api/project_pull_requests/list", "1.6", project=k) or {}).get("pullRequests")
         an = (c.get("api/project_analyses/search", "1.4,5.4,5.6", project=k, ps=100) or {}).get("analyses")
         s["analyses"] = None if an is None else [{"date": a["date"], "version": a.get("projectVersion"), "ci": a.get("detectedCI")} for a in an]
+        hooks = c.get("api/webhooks/list", "1.8,6.3", project=k)
+        s["webhooks"] = None if hooks is None else hooks.get("webhooks", [])
         s["gateStatus"] = (c.get("api/qualitygates/project_status", "3.5", projectKey=k) or {}).get("projectStatus")
         found = c.get("api/settings/values", "misc", component=k, keys=",".join(PROJECT_SETTING_KEYS))
         s["settings"] = None if found is None else {x["key"]: x.get("values", x.get("value"))
@@ -191,11 +264,21 @@ def collect(c, sample_size=30, log=print):
         tasks = (c.get("api/ce/activity", "1.7,5.3", component=k, ps=20, type="REPORT") or {}).get("tasks")
         s["durations"] = None if tasks is None else [t["executionTimeMs"] for t in tasks if t.get("executionTimeMs")]
         if tasks:
-            ctx = ((c.get("api/ce/task", "1.7", id=tasks[0]["id"], additionalFields="scannerContext") or {}).get("task") or {}).get("scannerContext") or ""
+            # The newest task may be a feature branch or a PR; the pipeline that guards merges runs on the main branch.
+            main = next((b["name"] for b in s["branches"] or [] if b.get("isMain")), None)
+            task = next((t for t in tasks if t.get("branchType") in (None, "BRANCH") and t.get("branch") in (None, main)), tasks[0])
+            ctx = ((c.get("api/ce/task", "1.7", id=task["id"], additionalFields="scannerContext") or {}).get("task") or {}).get("scannerContext") or ""
             s["qgWait"] = "sonar.qualitygate.wait=true" in ctx
         return s
 
+    chosen = analysed[:sample_size]
+    d["sample"] = []
+    if progress:
+        progress(0, len(chosen))
     with ThreadPoolExecutor(6) as ex:
-        d["sample"] = list(ex.map(deep, analysed[:sample_size]))
+        for s in ex.map(deep, chosen):
+            d["sample"].append(s)
+            if progress:
+                progress(len(d["sample"]), len(chosen))
     d["api_usage"] = c.usage()
     return d

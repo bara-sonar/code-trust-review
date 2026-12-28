@@ -67,10 +67,16 @@ class ConnectionOptions(CliCase):
     def online(self, *args):
         return self.run_cli("--customer", "Acme", "--token", "t", "--out", str(self.out), *args)
 
-    def test_url_without_a_scheme_is_a_clean_error(self):
-        run = self.online("--url", "sonar.example.com")
+    def test_an_unreachable_bare_host_is_a_clean_error(self):
+        run = self.online("--url", "127.0.0.1:1")
         self.assertEqual(run.returncode, 1)
-        self.assertIn("http://", run.stderr)
+        self.assertIn("Could not reach 127.0.0.1:1 over https or http", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+
+    def test_a_bad_address_is_a_clean_error(self):
+        run = self.online("--url", "ftp://sonar.example.test")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("server address", run.stderr)
         self.assertNotIn("Traceback", run.stderr)
 
     def test_unreadable_ca_file_is_a_clean_error(self):
@@ -86,19 +92,25 @@ class ConnectionOptions(CliCase):
 
 
 class OfflineRun(CliCase):
-    def test_writes_the_outputs_and_picks_up_an_edited_answer(self):
-        first = self.offline()
-        self.assertEqual(first.returncode, 0, first.stderr)
-        for name in ("report.html", "answers.csv", "answers.toml"):
+    def test_a_complete_report_needs_no_manual_step(self):
+        run = self.offline()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for name in ("report.html", "answers.csv", "answers.toml", "data.json"):
             self.assertTrue((self.out / name).exists(), name)
+        self.assertIn("Worth discussing", run.stdout)
+        text = (self.out / "answers.toml").read_text(encoding="utf-8")
+        self.assertNotIn('answer = ""', text)  # a short commented example, not a blank template
+        self.assertLess(len(text.splitlines()), 15)
 
-        template = (self.out / "answers.toml").read_text(encoding="utf-8")
-        self.answer_file(template.replace('["1.11"]\nanswer = ""', '["1.11"]\nanswer = "Partial"'))
+    def test_an_optional_override_is_picked_up(self):
+        self.assertEqual(self.offline().returncode, 0)
+        self.answer_file('["1.11"]\nanswer = "Partial"\nnotes = "checked with the team"\n')
         second = self.offline()
         self.assertEqual(second.returncode, 0, second.stderr)
         with open(self.out / "answers.csv", newline="", encoding="utf-8") as f:
             row = next(r for r in csv.DictReader(f) if r["Ref"] == "1.11")
-        self.assertEqual((row["Answer"], row["Source"]), ("Partial", "manual"))
+        self.assertEqual((row["Answer"], row["Source"]), ("Partial", "override"))
+        self.assertIn("checked with the team", row["Notes"])
 
 
 # END

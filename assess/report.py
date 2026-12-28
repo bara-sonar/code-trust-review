@@ -1,29 +1,46 @@
-"""Scoring, advice lookup and the single-file HTML dashboard."""
+"""Scoring, advice lookup, level logic and the action plan. The HTML lives in render.py."""
 import html
 import re
 from collections import OrderedDict
 
-from .checks import QUESTIONS
+from .checks import QUESTIONS, days_ago
 
 VALUE = {"Yes": 1.0, "Partial": 0.5, "No": 0.0}
 esc = html.escape
 
 
-def load_advice(path):
-    """advice.md: one '## <ref>' heading per question, free text underneath."""
-    advice, ref = {}, None
+def parse_advice(path):
+    """advice.md: one '## <ref> <title>' heading per question; a 'why:' line (neutral rationale) and free advice text underneath."""
+    out, ref = {}, None
     with open(path, encoding="utf-8") as f:
         text = f.read()
     for line in text.splitlines():
-        m = re.match(r"^##\s+(\d+\.\d+)\b", line)
+        m = re.match(r"^##\s+(\d+\.\d+)\b\s*(.*)$", line)
         if m:
             ref = m.group(1)
-            advice[ref] = []
+            out[ref] = {"title": m.group(2).strip(), "why": "", "advice": []}
         elif line.startswith("# "):
             ref = None
+        elif ref and line.lower().startswith("why:"):
+            out[ref]["why"] = line[4:].strip()
         elif ref:
-            advice[ref].append(line)
-    return {k: "\n".join(v).strip() for k, v in advice.items()}
+            out[ref]["advice"].append(line)
+    return out
+
+
+def load_advice(path):
+    """ref -> advice text shown when a question scores below full marks."""
+    return {k: "\n".join(v["advice"]).strip() for k, v in parse_advice(path).items()}
+
+
+def load_why(path):
+    """ref -> neutral 'why it matters' text for questions listed under Worth discussing."""
+    return {k: v["why"] for k, v in parse_advice(path).items()}
+
+
+def load_titles(path):
+    """ref -> short question title."""
+    return {k: v["title"] for k, v in parse_advice(path).items()}
 
 
 def md(text):
@@ -75,149 +92,177 @@ def manual_answer(ref, value):
     raise ValueError(f'[{ref}]: answer {value!r} is not one of "Yes", "Partial", "No" or "N/A"')
 
 
-def build_rows(auto, manual, advice):
+LEVELS = {2: "Foundation", 3: "Automated", 4: "Enforced", 5: "Governed"}
+STALE_DAYS = 28
+MIN_ANALYSED = 3  # fewer analysed projects than this and the score describes configuration, not practice
+
+
+def rating(score):
+    """Strong / Developing / Weak for a 0..1 score; None when nothing was scored."""
+    if score is None:
+        return None
+    return "Strong" if score >= 0.8 else "Developing" if score >= 0.5 else "Weak"
+
+
+def first_link(text):
+    m = re.search(r"\]\((https://docs\.sonarsource\.com[^)\s]*)\)", text or "")
+    return m.group(1) if m else None
+
+
+def build_rows(auto, manual, advice, why=None, titles=None):
+    """One row per question. status: scored, na, noted (a free-text answer: shown, not scored), or discuss
+    (no answer, so it is not in the score). manual is answers.toml: entries the app wrote carry source = "provided",
+    hand-written ones are shown as "override"."""
     rows = []
     for ref, domain, sub, question, flags in QUESTIONS:
+        fl = flags.split()
         answer, evidence = auto.get(ref, (None, ""))
-        source = "auto" if answer else "pending"
-        if answer and "H" in flags.split():
-            source = "heuristic"
+        source = "heuristic" if "H" in fl else "auto"
         man = manual.get(ref) or {}
         if not isinstance(man, dict):
             raise ValueError(f'[{ref}]: expected a block with answer = "...", got {man!r}')
         notes = str(man.get("notes") or "").strip()
         given = manual_answer(ref, man.get("answer"))
+        said = str(man.get("text") or "").strip() if "T" in fl else ""
+        by = "provided" if man.get("source") == "provided" else "override"
         if given:
-            answer, source = given, "manual"
-        reverse = "R" in flags.split()
+            answer, source = given, by
+        elif said:
+            answer, source, notes = "Noted", by, " · ".join(x for x in (said, notes) if x)
+        reverse = "R" in fl
         score = None
         if answer in VALUE:
             score = 1 - VALUE[answer] if reverse else VALUE[answer]
-        gate = next((f for f in flags.split() if f.startswith("G")), None)
+        status = "scored" if score is not None else "na" if answer == "N/A" else "noted" if answer == "Noted" else "discuss"
+        if status == "discuss":
+            source = "not visible"
+        gate = next((f for f in fl if f.startswith("G")), None)
+        text = advice.get(ref, "")
         rows.append({"ref": ref, "domain": domain, "sub": sub, "question": question, "answer": answer,
                      "evidence": evidence, "notes": notes, "source": source, "reverse": reverse, "score": score,
-                     "gate": int(gate[1]) if gate else None,
-                     "advice": advice.get(ref, "") if score is not None and score < 1 else ""})
+                     "status": status, "gate": int(gate[1]) if gate else None, "link": first_link(text),
+                     "advice": text if score is not None and score < 1 else "",
+                     "title": (titles or {}).get(ref) or question,
+                     "why": (why or {}).get(ref, "") if status == "discuss" else ""})
     return rows
 
 
-def summarise(rows):
-    scored = [r for r in rows if r["score"] is not None]
+def summarise(rows, analysed=None):
+    """analysed = number of projects with at least one analysis (None when the project list is unknown)."""
+    scored = [r for r in rows if r["status"] == "scored"]
     domains = OrderedDict()
     for r in rows:
-        dm = domains.setdefault(r["domain"], {"sum": 0.0, "n": 0, "pending": 0})
-        if r["score"] is not None:
+        dm = domains.setdefault(r["domain"], {"sum": 0.0, "n": 0, "total": 0, "discuss": 0})
+        dm["total"] += 1
+        if r["status"] == "scored":
             dm["sum"] += r["score"]
             dm["n"] += 1
-        elif r["answer"] is None:
-            dm["pending"] += 1
+        elif r["status"] == "discuss":
+            dm["discuss"] += 1
+    for dm in domains.values():
+        dm["score"] = dm["sum"] / dm["n"] if dm["n"] else None
+        dm["rating"] = rating(dm["score"])
     level, blocked = 2, None
     for r in sorted((r for r in rows if r["gate"]), key=lambda r: r["gate"]):
         if r["score"] == 1 and blocked is None:
             level = r["gate"]
         elif blocked is None:
             blocked = r
-    return {"score": sum(r["score"] for r in scored) / len(scored) if scored else None,
-            "answered": len(scored), "pending": sum(1 for r in rows if r["answer"] is None),
-            "na": sum(1 for r in rows if r["answer"] == "N/A"), "domains": domains, "level": level, "blocked": blocked}
+    score = sum(r["score"] for r in scored) / len(scored) if scored else None
+    provisional = score is not None and analysed is not None and analysed < MIN_ANALYSED
+    return {"score": score, "rating": "Provisional" if provisional else rating(score), "provisional": provisional, "analysed": analysed, "answered": len(scored), "provided": sum(1 for r in scored if r["source"] == "provided"), "discuss": sum(1 for r in rows if r["status"] == "discuss"),
+            "na": sum(1 for r in rows if r["status"] == "na"), "total": len(rows), "domains": domains,
+            "level": level, "level_name": LEVELS.get(level, ""), "next_level": blocked["gate"] if blocked else None,
+            "next_name": LEVELS.get(blocked["gate"], "") if blocked else "", "blocked": blocked}
 
 
-CSS = """
-:root{--bg:#f6f7f9;--card:#fff;--ink:#1b2330;--mute:#5f6b7a;--line:#e2e6ec;--brand:#12325a;
---yes:#1a7f4b;--partial:#b26a00;--no:#c0362c;--na:#7a8594;--pend:#5b4bb5}
-@media(prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1b212a;--ink:#e8ecf1;--mute:#9aa6b5;--line:#2c3440;--brand:#8fb8ee;
---yes:#4cc38a;--partial:#f0a83c;--no:#f2786d;--na:#8b96a5;--pend:#a99cf5}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:1180px;margin:0 auto;padding:28px 20px 60px}
-h1{font-size:26px;margin:0 0 2px;color:var(--brand)}h2{font-size:18px;margin:34px 0 12px}
-.sub{color:var(--mute);margin:0 0 20px}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
-.tile b{display:block;font-size:30px;line-height:1.15}.tile span{color:var(--mute);font-size:13px}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:820px){.grid2{grid-template-columns:1fr}}
-.bar{display:grid;grid-template-columns:190px 1fr 86px;gap:10px;align-items:center;margin:7px 0;font-size:14px}
-.track{height:10px;background:var(--line);border-radius:5px;overflow:hidden}.fill{height:100%;background:var(--brand);border-radius:5px}
-.bar em{font-style:normal;color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
-dl{display:grid;grid-template-columns:170px 1fr;gap:5px 12px;margin:0;font-size:14px}dt{color:var(--mute)}dd{margin:0;overflow-wrap:anywhere}
-.pill{display:inline-block;min-width:62px;text-align:center;padding:1px 9px;border-radius:99px;font-size:12.5px;font-weight:600;color:#fff}
-.Yes{background:var(--yes)}.Partial{background:var(--partial)}.No{background:var(--no)}.NA{background:var(--na)}.Pending{background:var(--pend)}
-.good{background:var(--yes)}.bad{background:var(--no)}.mid{background:var(--partial)}
-.finding{margin:10px 0;border-left:4px solid var(--no)}.finding.mid{border-left-color:var(--partial);background:var(--card)}
-.finding h3{margin:0 0 4px;font-size:15.5px}.finding .ev{color:var(--mute);font-size:14px;margin:4px 0}
-.finding .adv{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}.adv p,.adv ul{margin:4px 0}.adv ul{padding-left:20px}
-.tag{font-size:12px;color:var(--mute);border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-left:6px;white-space:nowrap}
-.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13.5px}
-th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--mute);font-weight:600;white-space:nowrap}td.n{white-space:nowrap;font-variant-numeric:tabular-nums}
-code{font-size:12.5px;background:var(--line);padding:1px 4px;border-radius:3px}a{color:var(--brand)}
-.filters{margin:0 0 10px}.filters button{font:inherit;font-size:13px;padding:3px 10px;margin-right:6px;border:1px solid var(--line);border-radius:99px;background:var(--card);color:var(--ink);cursor:pointer}
-.filters button.on{background:var(--brand);color:var(--bg);border-color:var(--brand)}
-.internal{color:var(--no);font-weight:600}.note{color:var(--mute);font-size:13px}
-"""
-
-JS = """
-document.querySelectorAll('.filters button').forEach(b=>b.onclick=()=>{
- document.querySelectorAll('.filters button').forEach(x=>x.classList.toggle('on',x===b));
- const f=b.dataset.f;document.querySelectorAll('#all tbody tr').forEach(tr=>{
-  tr.style.display=(f==='all'||tr.dataset.a===f||(f==='attention'&&tr.dataset.s==='1'))?'':'none'})});
-"""
-
-
-def pill(r):
-    a = r["answer"]
-    cls = {"N/A": "NA", None: "Pending"}.get(a, a)
-    if r["reverse"] and a in ("Yes", "No"):
-        cls += " good" if a == "No" else " bad"
-    return f'<span class="pill {esc(cls)}">{esc(a or "Pending")}</span>'
-
-
-def render(rows, summary, basics, usage, customer):
-    s = summary
-    score = "–" if s["score"] is None else f"{round(s['score'] * 100)}%"
-    b = s["blocked"]
-    level_note = f"Held at level {s['level']} by {b['ref']}: {b['question']}" if b else "All maturity gates passed"
-    o = [f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-         f"<title>SonarQube Platform Assessment – {esc(customer)}</title><style>{CSS}</style></head><body><main>",
-         f"<h1>SonarQube Platform Assessment</h1><p class='sub'>{esc(customer)} · generated from the SonarQube Web API · answers marked "
-         f"<em>heuristic</em> are inferred and worth confirming with the team</p>",
-         "<div class='tiles'>",
-         f"<div class='card tile'><b>{score}</b><span>Assessment score ({s['answered']} scored, {s['na']} N/A)</span></div>",
-         f"<div class='card tile'><b>Level {s['level']}</b><span>{esc(level_note)}</span></div>",
-         f"<div class='card tile'><b>{sum(1 for r in rows if r['score'] is not None and r['score'] < 1)}</b><span>Findings needing attention</span></div>",
-         f"<div class='card tile'><b>{s['pending']}</b><span>Questions still to answer in <code>answers.toml</code></span></div>",
-         "</div><div class='grid2' style='margin-top:12px'><div class='card'><h2 style='margin-top:0'>Score by domain</h2>"]
-    for name, dm in s["domains"].items():
-        p = dm["sum"] / dm["n"] if dm["n"] else None
-        label = f"{round(p * 100)}%" if p is not None else "–"
-        extra = f" · {dm['pending']} open" if dm["pending"] else ""
-        o.append(f"<div class='bar'><span>{esc(name)}</span><div class='track'><div class='fill' style='width:{(p or 0) * 100:.0f}%'></div></div><em>{label}{extra}</em></div>")
-    o.append("</div><div class='card'><h2 style='margin-top:0'>Basics</h2><dl>" + "".join(f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in basics) + "</dl></div></div>")
-
-    o.append("<h2>Findings and advice</h2>")
-    findings = sorted((r for r in rows if r["score"] is not None and r["score"] < 1), key=lambda r: (r["score"], QUESTIONS.index(next(q for q in QUESTIONS if q[0] == r["ref"]))))
-    if not findings:
-        o.append("<p class='note'>Nothing scored below full marks.</p>")
-    for r in findings:
-        gate = f"<span class='tag'>gate → level {r['gate']}</span>" if r["gate"] else ""
-        o.append(f"<div class='card finding {'mid' if r['score'] else ''}'><h3>{pill(r)} &nbsp;{r['ref']} {esc(r['question'])}{gate}<span class='tag'>{r['source']}</span></h3>"
-                 f"<div class='ev'>{esc(r['evidence'])}{' — ' + esc(r['notes']) if r['notes'] else ''}</div>"
-                 + (f"<div class='adv'>{md(r['advice'])}</div>" if r["advice"] else "<div class='adv note'>No advice text for this item yet: add a section to advice.md.</div>") + "</div>")
-
-    o.append("<h2>All questions</h2><div class='filters'><button class='on' data-f='all'>All</button><button data-f='attention'>Needs attention</button>"
-             "<button data-f='Pending'>Pending</button><button data-f='Yes'>Yes</button><button data-f='Partial'>Partial</button><button data-f='No'>No</button><button data-f='N/A'>N/A</button></div>"
-             "<div class='card scroll'><table id='all'><thead><tr><th>Ref</th><th>Domain / sub-area</th><th>Question</th><th>Answer</th><th>Source</th><th>Evidence and notes</th></tr></thead><tbody>")
+def action_plan(rows, summary, limit=8):
+    """Highest-impact actions: gate blockers first (in level order), then weak domains, then by score gap."""
+    dom = summary["domains"]
+    items = []
     for r in rows:
-        att = "1" if r["score"] is not None and r["score"] < 1 else "0"
-        rev = "<span class='tag'>reverse-scored</span>" if r["reverse"] else ""
-        o.append(f"<tr data-a='{esc(r['answer'] or 'Pending')}' data-s='{att}'><td class='n'>{r['ref']}</td><td>{esc(r['domain'])}<br><span class='note'>{esc(r['sub'])}</span></td>"
-                 f"<td>{esc(r['question'])}{rev}</td><td>{pill(r)}</td><td class='n'>{r['source']}</td><td>{esc(r['evidence'])}{'<br><em>' + esc(r['notes']) + '</em>' if r['notes'] else ''}</td></tr>")
-    o.append("</tbody></table></div>")
+        if r["status"] != "scored" or r["score"] >= 1:
+            continue
+        d = dom[r["domain"]]
+        if r["gate"]:
+            tier, why = 0, f"Needed for level {r['gate']} ({LEVELS.get(r['gate'], '')})"
+        elif d["rating"] == "Weak":
+            tier, why = 1, f"{r['domain']} is a weak area"
+        else:
+            tier, why = 2, "Closes the largest remaining gaps"
+        items.append(((tier, r["gate"] or 0, -(1 - r["score"]), d["score"] if d["score"] is not None else 1, r["ref"]), why, r))
+    items.sort(key=lambda x: x[0])
+    return [{"ref": r["ref"], "title": r["question"], "answer": r["answer"], "domain": r["domain"], "reason": why,
+             "evidence": r["evidence"], "advice": r["advice"], "link": r["link"], "gate": r["gate"]}
+            for _k, why, r in items[:limit]]
 
-    internal = [u for u in usage if u["kind"] in ("internal", "undocumented") and u["ok"]]
-    o.append(f"<h2>API usage</h2><p class='note'>{len(usage)} endpoints called; <span class='internal'>{len(internal)} internal or undocumented</span> ones returned data. "
-             "Classification comes from this instance's own <code>api/webservices/list</code>. 'unlisted' (Server) means the instance does not have the endpoint, usually an edition difference. 'undocumented' (Cloud) means the endpoint is absent from the published catalogue: Cloud does not list its internal endpoints, so treat these as internal.</p>"
-             "<div class='card scroll'><table><thead><tr><th>Endpoint</th><th>Kind</th><th>OK</th><th>Failed</th><th>Feeds questions</th></tr></thead><tbody>")
-    for u in sorted(usage, key=lambda u: (u["kind"] not in ("internal", "undocumented"), u["path"])):
-        fail = ", ".join(f"{k}×{v}" for k, v in u["fail"].items())
-        o.append(f"<tr><td><code>{esc(u['path'])}</code></td><td class='{'internal' if u['kind'] in ('internal', 'undocumented') else ''}'>{u['kind']}</td><td class='n'>{u['ok']}</td><td class='n'>{esc(fail)}</td><td>{esc(', '.join(u['refs']))}</td></tr>")
-    o.append(f"</tbody></table></div><script>{JS}</script></main></body></html>")
-    return "".join(o)
+
+def meaning(summary):
+    """Three plain-English lines for the overview."""
+    s = summary
+    if s["score"] is None:
+        return ["Nothing could be scored from the API with this token.", "Use an administrator token to read permissions, users and settings.", ""]
+    first = f"Code Trust Score {round(s['score'] * 100)}% ({s['rating'].lower()}), based on {s['answered']} of {s['total']} questions answered from your configuration" + (" and the details you provided." if s.get("provided") else ".")
+    lead = []
+    if s.get("provisional"):
+        n = s["analysed"]
+        lead = ["Analysis has not started: no project has been analysed yet." if n == 0 else
+                f"Analysis is too thin to judge: only {n} project(s) analysed (at least {MIN_ANALYSED} are needed for a meaningful read).",
+                f"Provisional Code Trust Score {round(s['score'] * 100)}% on {s['answered']} of {s['total']} questions. It reflects configuration and defaults, not how the tool is used. Do not read it as maturity."]
+        first = None
+    scored = [(n, d) for n, d in s["domains"].items() if d["score"] is not None]
+    best, worst = max(scored, key=lambda x: x[1]["score"]), min(scored, key=lambda x: x[1]["score"])
+    second = (f"Strongest area: {best[0]} ({round(best[1]['score'] * 100)}%). Biggest opportunity: {worst[0]} ({round(worst[1]['score'] * 100)}%)."
+              if best[0] != worst[0] else f"Only {best[0]} could be scored ({round(best[1]['score'] * 100)}%).")
+    b = s["blocked"]
+    third = (f"You are at level {s['level']} ({s['level_name']}). The next step is level {b['gate']}: {b['question']}"
+             if b else f"You have passed every maturity check (level {s['level']}, {s['level_name']}).")
+    return (lead + [second, third]) if lead else [first, second, third]
+
+
+def gate_cayc(g):
+    """Clean as You Code column. A built-in gate that nothing uses is neutral: the status says nothing about the instance."""
+    status = g.get("caycStatus") or "unknown"
+    if g.get("isBuiltIn") and not g.get("isDefault") and g.get("projects") == []:
+        return "built-in, unused"
+    return status
+
+
+def build_tables(d, now):
+    """Rows for the sortable project, gate and profile tables."""
+    measures = d.get("measures") or {}
+    sample = {s["key"]: s for s in d.get("sample") or []}
+    gate_of, default = {}, next((g["name"] for g in d.get("gates") or [] if g.get("isDefault")), "")
+    for g in d.get("gates") or []:
+        for k in g.get("projects") or []:
+            if not g.get("isDefault"):
+                gate_of[k] = g["name"]
+    projects = []
+    for p in d.get("projects") or []:
+        k, m = p["key"], measures.get(p["key"], {})
+        status = {"OK": "Passed", "ERROR": "Failed"}.get(m.get("alert_status")) or {"OK": "Passed", "ERROR": "Failed"}.get(((sample.get(k) or {}).get("gateStatus") or {}).get("status")) or "Unknown"
+        age = days_ago(p.get("lastAnalysisDate"), now)
+        projects.append({"key": k, "name": p.get("name", k), "loc": int(float(m.get("ncloc") or 0)), "days": age,
+                         "stale": age is None or age > STALE_DAYS, "gate": status, "gateName": gate_of.get(k, default)})
+    projects.sort(key=lambda x: -x["loc"])
+    gates = [{"name": g["name"], "kind": "Built-in" if g.get("isBuiltIn") else "Custom", "default": bool(g.get("isDefault")),
+              "conditions": len(g.get("conditions") or []), "projects": None if g.get("projects") is None else len(g["projects"]),
+              "cayc": gate_cayc(g)} for g in d.get("gates") or []]
+    deltas = d.get("profile_deltas") or {}
+    profiles = [{"name": p["name"], "language": p["language"], "kind": "Built-in" if p.get("isBuiltIn") else "Custom",
+                 "default": bool(p.get("isDefault")), "projects": p.get("projectCount", 0), "inherits": bool(p.get("parentKey")),
+                 "missing": (deltas.get(p["key"]) or {}).get("missing")} for p in d.get("profiles") or []]
+    return {"projects": projects, "gates": gates, "profiles": profiles}
+
+
+def results(customer, rows, summary, facts, plan, generated):
+    """Everything the dashboard shows, as plain data (embedded in the page and exportable)."""
+    return {"customer": customer, "generated": generated, "facts": facts,
+            "summary": {"score": summary["score"], "rating": summary["rating"], "level": summary["level"],
+                        "levelName": summary["level_name"], "nextLevel": summary["next_level"], "scored": summary["answered"],
+                        "notScored": summary["discuss"], "notApplicable": summary["na"], "total": summary["total"],
+                        "blocker": summary["blocked"]["ref"] if summary["blocked"] else None,
+                        "domains": [{"name": n, "score": dm["score"], "rating": dm["rating"], "scored": dm["n"], "total": dm["total"]}
+                                    for n, dm in summary["domains"].items()]},
+            "actionPlan": plan,
+            "findings": [{k: r[k] for k in ("ref", "domain", "sub", "title", "question", "answer", "status", "score", "source", "evidence", "notes", "advice", "why", "link", "gate")} for r in rows]}

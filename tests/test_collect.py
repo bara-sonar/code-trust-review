@@ -86,6 +86,7 @@ def server_routes():
         "api/components/search": page("components", [{"key": "pf", "qualifier": "VW"},
                                                      {"key": "app", "qualifier": "APP"}]),
         "api/views/show": ok({"selectionMode": "REGEXP"}),
+        "api/components/show": ok({"component": {"analysisDate": "2026-01-02T00:00:00+0000"}}),
         "api/new_code_periods/show": lambda q: ok({"type": "NUMBER_OF_DAYS", "value": "30"} if "project" in q
                                                   else {"type": "PREVIOUS_VERSION"}),
     })
@@ -150,8 +151,8 @@ class ServerRun(CollectCase):
         self.assertEqual(d["profile_deltas"], {"copy": {"missing": 2, "extra": 1, "sonarWay": 3}})
         self.assertEqual([g["name"] for g in d["perm_groups"]], ["admins", "idle"])
         self.assertEqual([u["login"] for u in d["perm_users"]], ["root"])
-        self.assertEqual(d["views"], [{"key": "pf", "qualifier": "VW", "selectionMode": "REGEXP"},
-                                      {"key": "app", "qualifier": "APP"}])
+        self.assertEqual(d["views"], [{"key": "pf", "qualifier": "VW", "selectionMode": "REGEXP", "analysisDate": "2026-01-02T00:00:00+0000"},
+                                      {"key": "app", "qualifier": "APP", "analysisDate": "2026-01-02T00:00:00+0000"}])
         self.assertEqual(d["ncd"], {"type": "PREVIOUS_VERSION"})
 
     def test_sampled_project_deep_dive(self):
@@ -161,7 +162,7 @@ class ServerRun(CollectCase):
             "analyses": [{"date": "2026-01-03T00:00:00+0000", "version": "1.2", "ci": None}],
             "gateStatus": {"status": "OK"}, "settings": {"sonar.exclusions": ["gen/**"]},
             "permUsers": 1, "permGroups": 1, "ncd": {"type": "NUMBER_OF_DAYS", "value": "30"},
-            "durations": [4200], "qgWait": True}])
+            "durations": [4200], "qgWait": True, "webhooks": [{"name": "chat"}]}])
 
     def test_every_endpoint_is_recorded(self):
         usage = {u["path"]: u for u in self.collect(server_routes())["api_usage"]}
@@ -246,17 +247,95 @@ class Failures(CollectCase):
                          "api/qualitygates/project_status", "api/settings/values", "api/permissions/users",
                          "api/permissions/groups", "api/new_code_periods/show", "api/ce/activity",
                          "api/qualitygates/search", "api/qualitygates/search_users",
-                         "api/qualitygates/search_groups", "api/rules/search"):
+                         "api/qualitygates/search_groups", "api/rules/search", "api/webhooks/list"):
                 routes[path] = (403, {})
             d = self.collect(routes, org=org)
             sample = d["sample"][0]
             for key in ("branches", "prs", "analyses", "gateStatus", "settings", "permUsers", "permGroups",
-                        "ncd", "durations"):
+                        "ncd", "durations", "webhooks"):
                 self.assertIsNone(sample[key], f"{org} {key}")
             team = d["gates"][1]
             self.assertEqual([team["projects"], team["delegUsers"], team["delegGroups"]], [None, None, None])
             self.assertEqual(d["profile_deltas"], {})
 
 
+class NewSignals(CollectCase):
+    """Endpoints added for the zero-input review. All are public on Server (classified from api/webservices/list)."""
+
+    def routes(self):
+        routes = server_routes()
+        routes["api/webservices/list"] = ok({"webServices": [
+            {"path": "api/rules", "actions": [{"key": "repositories"}, {"key": "search"}]},
+            {"path": "api/issues", "actions": [{"key": "search"}]},
+            {"path": "api/plugins", "actions": [{"key": "updates"}]},
+            {"path": "api/user_tokens", "actions": [{"key": "search"}]},
+            {"path": "api/notifications", "actions": [{"key": "list"}]}]})
+        routes["api/plugins/installed"] = ok({"plugins": [{"key": "extra", "name": "Extra", "type": "EXTERNAL"}]})
+        routes["api/plugins/updates"] = ok({"plugins": [{"key": "extra", "updates": [{"status": "COMPATIBLE"}]}, {"key": "x"}]})
+        routes["api/rules/repositories"] = ok({"repositories": [{"key": "extra"}, {"key": "external_eslint"}, {"key": "java"}]})
+        routes["api/notifications/list"] = ok({"notifications": [{"type": "NewAlerts"}]})
+        routes["api/v2/users-management/users"] = page("users", [{"login": "dev", "lastConnectionDate": "2099-01-01T00:00:00+0000"}])
+        routes["api/user_tokens/search"] = ok({"userTokens": [{"name": "SonarLint on laptop"}]})
+        routes["api/rules/search"] = lambda q: ok({"rules": [], "facets": [{"property": "repositories", "values": [{"val": "extra", "count": 5}]}]}) \
+            if q.get("facets") else page("rules", [{"key": k} for k in RULES[q["qprofile"]]])
+        return routes
+
+    def test_plugin_rules_updates_ide_tokens_and_repositories(self):
+        d = self.collect(self.routes())
+        self.assertEqual(d["plugin_updates"], ["extra"])
+        self.assertEqual(d["plugin_rules"], {"extra": 10})  # two profiles in use, 5 active rules each
+        self.assertEqual(d["ide_tokens"], {"checked": 1, "ide": 1})
+        self.assertEqual([r["key"] for r in d["rule_repos"]], ["extra", "external_eslint", "java"])
+        self.assertEqual(d["notifications"], [{"type": "NewAlerts"}])
+        self.assertEqual(self.queries("api/user_tokens/search")[0]["login"], "dev")
+        usage = {u["path"]: u["kind"] for u in d["api_usage"]}
+        self.assertEqual([usage[k] for k in ("api/rules/repositories", "api/plugins/updates", "api/user_tokens/search", "api/notifications/list")], ["public"] * 4)
+
+    def test_external_issues_are_counted_from_the_rules_facet_not_from_repositories(self):
+        routes = self.routes()
+        facet = {"property": "rules", "values": [{"val": "external_eslint:no-undef", "count": 3}, {"val": "external_eslint:semi", "count": 2},
+                                                  {"val": "java:S100", "count": 9}]}
+        routes["api/issues/search"] = ok({"issues": [], "facets": [facet]})
+        d = self.collect(routes)
+        self.assertEqual(d["external_issues"], {"external_eslint": 5})
+        self.assertEqual(self.queries("api/issues/search")[0]["facets"], "rules")
+        usage = {u["path"]: u["kind"] for u in d["api_usage"]}
+        self.assertEqual(usage["api/issues/search"], "public")
+        routes["api/issues/search"] = ok({"issues": [], "facets": [{"property": "rules", "values": []}]})
+        self.assertEqual(self.collect(routes)["external_issues"], {})
+
+    def test_unreadable_issue_search_leaves_external_issues_unknown(self):
+        self.assertIsNone(self.collect(self.routes())["external_issues"])
+
+    def test_plugin_without_a_matching_rule_repository_is_unmatched(self):
+        routes = self.routes()
+        routes["api/rules/repositories"] = ok({"repositories": [{"key": "java"}]})
+        self.assertEqual(self.collect(routes)["plugin_rules"], {"extra": None})
+
+    def test_unreadable_new_endpoints_read_as_unknown(self):
+        routes = server_routes()
+        d = self.collect(routes)
+        for key in ("plugin_updates", "rule_repos", "notifications", "plugin_rules", "ide_tokens"):
+            self.assertIsNone(d[key], key)
+
+    def test_cloud_skips_server_only_calls(self):
+        d = self.collect(cloud_routes(), org="acme")
+        self.assertNotIn("plugin_rules", d)
+        self.assertEqual(self.queries("api/plugins/updates"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class MainBranchScannerContext(CollectCase):
+    """Found on a real Server: the newest task was a feature branch without the wait flag; the main branch had it."""
+
+    def test_gate_wait_is_read_from_the_main_branch_task(self):
+        routes = server_routes()
+        routes["api/project_branches/list"] = ok({"branches": [{"name": "main", "isMain": True}, {"name": "feature/x"}]})
+        routes["api/ce/activity"] = ok({"tasks": [
+            {"id": "feat", "executionTimeMs": 100, "branch": "feature/x", "branchType": "BRANCH"},
+            {"id": "main", "executionTimeMs": 100, "branch": "main", "branchType": "BRANCH"}]})
+        routes["api/ce/task"] = lambda q: ok({"task": {"scannerContext": "sonar.qualitygate.wait=true" if q["id"] == "main" else "x"}})
+        self.assertTrue(self.collect(routes)["sample"][0]["qgWait"])

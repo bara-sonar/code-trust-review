@@ -2,7 +2,8 @@ import os
 import tempfile
 import unittest
 
-from assess.report import build_rows, load_advice, md, render, summarise
+from assess.render import render
+from assess.report import build_rows, load_advice, md, summarise
 
 
 def by_ref(rows):
@@ -27,7 +28,7 @@ class Escaping(unittest.TestCase):
     def test_an_answer_cannot_break_out_of_the_pill_class(self):
         rows = build_rows({}, {}, {})
         rows[0]["answer"] = '"><img src=x>'
-        page = render(rows, summarise(rows), [], [], "Acme")
+        page = render(rows, summarise(rows), [], "Acme")
         self.assertNotIn("<img", page)
 
 
@@ -47,9 +48,9 @@ class Scoring(unittest.TestCase):
         rows = by_ref(build_rows({"3.5": ("Yes", ""), "3.6": ("Partial", ""), "3.7": ("No", "")}, {}, {}))
         self.assertEqual([rows["3.5"]["score"], rows["3.6"]["score"], rows["3.7"]["score"]], [0.0, 0.5, 1.0])
 
-    def test_summary_excludes_na_and_pending(self):
+    def test_summary_excludes_na_and_unanswered(self):
         summary = summarise(build_rows({"1.1": ("Yes", ""), "1.2": ("No", ""), "1.3": ("N/A", "")}, {}, {}))
-        self.assertEqual((summary["score"], summary["answered"], summary["na"], summary["pending"]), (0.5, 2, 1, 55))
+        self.assertEqual((summary["score"], summary["answered"], summary["na"], summary["discuss"]), (0.5, 2, 1, 55))
 
     def test_maturity_gates_must_be_passed_in_order(self):
         def level(**gates):
@@ -75,6 +76,15 @@ class Advice(unittest.TestCase):
         advice = self.load("# Intro\nignored\n## 1.1 Version\nUpgrade.\n\n## 1.2\n- Grow\n# Next part\nignored\n")
         self.assertEqual(advice, {"1.1": "Upgrade.", "1.2": "- Grow"})
 
+    def test_why_line_and_title_are_parsed_and_kept_out_of_the_advice(self):
+        from assess.report import load_titles, load_why
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "advice.md")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("## 1.1 Version\nwhy: Because.\nUpgrade.\n")
+            self.assertEqual((load_advice(path), load_why(path), load_titles(path)),
+                             ({"1.1": "Upgrade."}, {"1.1": "Because."}, {"1.1": "Version"}))
+
     def test_markdown_bullets_bold_and_code(self):
         self.assertEqual(md("Do **this**\nnow:\n- run `x`\n* stop"),
                          "<p>Do <strong>this</strong> now:</p><ul><li>run <code>x</code></li><li>stop</li></ul>")
@@ -89,12 +99,10 @@ class Advice(unittest.TestCase):
 
 
 class Dashboard(unittest.TestCase):
-    def test_findings_carry_evidence_notes_advice_and_usage(self):
+    def test_findings_carry_evidence_notes_and_advice(self):
         rows = build_rows({"1.2": ("No", "3 users")}, {"1.2": {"notes": "<b>call</b>"}}, {"1.2": "Onboard teams."})
-        usage = [{"path": "api/x", "kind": "undocumented", "ok": 1, "fail": {"403": 2}, "refs": ["1.2"]}]
-        page = render(rows, summarise(rows), [("Instance", "<here>")], usage, "A&B")
-        for expected in ("3 users", "&lt;b&gt;call&lt;/b&gt;", "<p>Onboard teams.</p>", "A&amp;B", "&lt;here&gt;",
-                         "1 internal or undocumented", "403×2"):
+        page = render(rows, summarise(rows), [("Instance", "<here>")], "A&B")
+        for expected in ("3 users", "&lt;b&gt;call&lt;/b&gt;", "<p>Onboard teams.</p>", "A&amp;B", "&lt;here&gt;"):
             self.assertIn(expected, page)
 
 
