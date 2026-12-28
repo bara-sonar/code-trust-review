@@ -153,7 +153,8 @@ class Review:
         if not users:
             return None, "User list not available to this token."
         active = [u for u in users if days_ago(u.get("sonarQubeLastConnectionDate") or u.get("lastConnectionDate"), 9999) <= 90]
-        ev = f"{len(users)} user accounts, {len(active)} signed in during the last 90 days."
+        dated = any(u.get("sonarQubeLastConnectionDate") or u.get("lastConnectionDate") for u in users)
+        ev = f"{len(users)} user accounts" + (f", {len(active)} signed in during the last 90 days." if dated else " (last sign-in dates are not exposed here).")
         if self.developers:
             r = share(len(active) or len(users), self.developers)
             return grade(r, 0.75, 0.4), ev + f" That is {pct(r)} of {self.developers} developers."
@@ -178,8 +179,10 @@ class Review:
                 auto += 1
                 cis.update(set(good))
         r = share(auto, len(self.sample))
-        return grade(r, 0.75, 0.25), (f"{auto}/{len(self.sample)} sampled projects are analysed from a detected CI"
-                                      + (f" ({names(c for c, _ in cis.most_common())})." if cis else "."))
+        ev = f"{auto}/{len(self.sample)} sampled projects are analysed from a detected CI" + (f" ({names(c for c, _ in cis.most_common())})." if cis else ".")
+        if cis.get("Autoscan"):
+            ev += " 'Autoscan' is SonarQube Cloud automatic analysis: automated, but it cannot fail a pipeline or import coverage."
+        return grade(r, 0.75, 0.25), ev
 
     def q1_5(self):
         d = self.d
@@ -428,8 +431,13 @@ class Review:
                 f = sum(1 for s in st if s == "ERROR")
                 tot, fail = tot + len(st), fail + f
                 rows.append(f"'{g['name']}' {f}/{len(st)} failing")
-        if not tot:
-            return None, "No gate status available."
+        if not tot:  # no alert_status measure (SonarQube Cloud): fall back to the sampled projects
+            st = [(s.get("gateStatus") or {}).get("status") for s in self.sample]
+            st = [x for x in st if x and x != "NONE"]
+            if not st:
+                return None, "No gate status available."
+            tot, fail = len(st), sum(1 for x in st if x == "ERROR")
+            rows.append(f"{fail}/{tot} sampled projects failing")
         causes = Counter(c["metricKey"] for s in self.sample for c in ((s.get("gateStatus") or {}).get("conditions") or []) if c.get("status") == "ERROR")
         r = share(fail, tot)
         ev = f"{pct(r)} of projects fail their gate ({'; '.join(rows)})." + (f" Most common failing conditions: {names(k for k, _ in causes.most_common(4))}." if causes else "")
@@ -554,8 +562,8 @@ class Review:
         return ("No" if worst > 30 else "Partial" if worst > 15 else "Yes"), ev
 
     def q5_4(self):
-        if not self.sample or self.d["cloud"]:
-            return None, "New Code definitions are not readable through the API here; check a representative project in the UI."
+        if not self.sample:
+            return None, "No analysed projects to inspect."
         m, ok, notes = self.d.get("measures") or {}, 0, Counter()
         for s in self.sample:
             ncd = s.get("ncd") or self.d.get("ncd") or {}

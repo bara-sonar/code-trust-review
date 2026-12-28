@@ -39,6 +39,8 @@ def collect(c, sample_size=30, log=print):
         d["organization"] = c.get("api/organizations/search", "1.5,2.5", organizations=c.org)
         d["nav_org"] = c.get("api/navigation/organization", "1.5,2.5")
         d["users"] = c.paged("api/organizations/search_members", "users", "1.2")
+        sca = c.get("@sca/feature-enabled", "8.1", organization=c.org)
+        d["features"] = ["sca"] if (sca or {}).get("enabled") else ([] if sca else None)
     d["settings"] = {s["key"]: s.get("value", s.get("values", s.get("fieldValues")))
                      for s in (c.get("api/settings/values", "2.1,2.5,misc", keys=",".join(SETTING_KEYS)) or {}).get("settings", [])}
     d["webhooks"] = (c.get("api/webhooks/list", "6.3") or {}).get("webhooks")
@@ -153,8 +155,17 @@ def collect(c, sample_size=30, log=print):
                          if not x.get("inherited")}
         s["permUsers"] = sum(1 for x in c.paged("api/permissions/users", "users", "5.7", ps=100, projectKey=k) if x.get("permissions"))
         s["permGroups"] = sum(1 for x in c.paged("api/permissions/groups", "groups", "5.7", ps=100, projectKey=k) if x.get("permissions"))
-        if not cloud:
+        if cloud:
+            leak = {x["key"]: x.get("value") for x in (c.get("api/settings/values", "5.4", component=k, keys="sonar.leak.period,sonar.leak.period.type") or {}).get("settings", [])}
+            kind = {"previous_version": "PREVIOUS_VERSION", "days": "NUMBER_OF_DAYS", "date": "SPECIFIC_DATE", "version": "SPECIFIC_VERSION"}.get(leak.get("sonar.leak.period.type"), (leak.get("sonar.leak.period.type") or "?").upper())
+            s["ncd"] = {"type": kind, "value": leak.get("sonar.leak.period")}
+            nav = c.get("api/navigation/component", "1.4", component=k) or {}
+            s["autoscan"] = nav.get("autoscanEnabled")
+            for a in s["analyses"]:
+                a["ci"] = a["ci"] or nav.get("ciName")
+        else:
             s["ncd"] = c.get("api/new_code_periods/show", "5.4", project=k)
+        if True:
             tasks = (c.get("api/ce/activity", "1.7,5.3", component=k, ps=20, type="REPORT") or {}).get("tasks") or []
             s["durations"] = [t["executionTimeMs"] for t in tasks if t.get("executionTimeMs")]
             if tasks:

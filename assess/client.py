@@ -39,7 +39,11 @@ class Client:
         params = {k: v for k, v in params.items() if v is not None}
         if self.org and path.startswith(ORG_PREFIXES) and "organization" not in params:
             params["organization"] = self.org
-        full = f"{self.url}/{path}"
+        if path.startswith("@"):  # SonarQube Cloud's newer API lives on api.<host>
+            scheme, host = self.url.split("://", 1)
+            full = f"{scheme}://api.{host}/{path[1:]}"
+        else:
+            full = f"{self.url}/{path}"
         if params:
             full += "?" + urllib.parse.urlencode(params)
         req = urllib.request.Request(full, headers={"Accept": "application/json"})
@@ -95,6 +99,8 @@ class Client:
     def classify(self, path):
         if path.startswith("api/v2/"):
             return "v2"
+        if path.startswith("@"):
+            return "cloud api"
         if path in self.catalog:
             return "internal" if self.catalog[path] else "public"
         return "undocumented" if self.org else "unlisted"
