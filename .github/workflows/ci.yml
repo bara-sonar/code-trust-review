@@ -1,9 +1,11 @@
-# Copy to .github/workflows/ci.yml and delete .github/workflows/sonar.yml (this replaces it).
+# Draft of .github/workflows/ci.yml: copy it there after changing it here.
 #
 # What it does
 #   every push / PR : typecheck + boundaries + TS tests (with coverage), Python tests (with coverage),
-#                     SonarQube Cloud scan with the Quality Gate enforced, standalone executables as a build artifact
-#   tag v*          : the same, then a GitHub Release with the executables and SHA256SUMS attached
+#                     SonarQube Cloud scan with the Quality Gate enforced, then the Linux x64 executable is
+#                     built and smoke-tested (nothing is uploaded, so no artifact storage is used)
+#   tag v*          : the same checks, then all five executables are built and attached, with SHA256SUMS,
+#                     to a GitHub Release (the release is the only place binaries are kept)
 #
 # SonarQube Cloud authentication is secretless (OIDC): no SONAR_TOKEN secret is stored.
 #   Requirements: the repository is bound to the bara-sonar_code-trust-review project (sonarqube.us),
@@ -89,17 +91,16 @@ jobs:
         with:
           deno-version: v2.x
 
-      - name: Build standalone executables (Linux, macOS, Windows; x64 and arm64)
+      - name: Build the Linux x64 executable (pushes and pull requests)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        run: npm run build:exe -- --host
+
+      - name: Build all executables (Linux, macOS, Windows; x64 and arm64)
+        if: startsWith(github.ref, 'refs/tags/v')
         run: npm run build:exe # writes dist-exe/ and dist-exe/SHA256SUMS
 
       - name: Smoke test the Linux x64 binary
         run: ./dist-exe/code-trust-review-linux-x64 --help
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: code-trust-review-executables
-          path: dist-exe/
-          if-no-files-found: error
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
