@@ -51,8 +51,16 @@ This level rule is a simple default; change `summarise` in `assess/report.py` to
 
 ## API usage
 
-The bottom of every dashboard lists each endpoint called, whether that instance flags it as internal
-(from its own `api/webservices/list`), and which questions depend on it.
+The bottom of every dashboard lists each endpoint called, whether it is public, and which questions depend on it.
+On Server the classification comes from the instance's own `api/webservices/list`. On Cloud it comes from the
+documented endpoint list at https://api-docs.sonarsource.com (kept in `assess/client.py`); anything else is "undocumented".
+
+Known gaps that need internal or undocumented endpoints:
+
+- Reading who holds permissions (`api/permissions/users`, `api/permissions/groups`) on both Server and Cloud.
+  Cloud documents `users/roles` on the v2 API but it answers "not available" on plans without roles management.
+- Cloud CI name and automatic-analysis flag (`api/navigation/component`).
+- Cloud DevOps binding and member sync (`api/organizations/search`).
 
 The token needs Administer System (Server) or organisation admin (Cloud) to read permissions, users,
 plugins and settings. With a lesser token those questions fall back to pending.

@@ -13,6 +13,13 @@ ORG_PREFIXES = (
 )
 
 
+# Read endpoints documented for SonarQube Cloud at https://api-docs.sonarsource.com (v1 and v2), checked 2026-12.
+# Cloud's own api/webservices/list does not flag internal endpoints, so this list is the reference there.
+CLOUD_DOCUMENTED_V1 = set("""authentication/validate ce/activity ce/activity_status ce/component ce/task components/search components/show components/tree duplications/show favorites/search hotspots/search hotspots/show issues/authors issues/changelog issues/search issues/tags languages/list measures/component measures/component_tree measures/search_history metrics/domains metrics/search metrics/types notifications/list permissions/search_templates project_analyses/search project_badges/measure project_badges/quality_gate project_branches/list project_links/search project_pull_requests/list project_tags/search projects/search qualitygates/get_by_project qualitygates/list qualitygates/project_status qualitygates/search qualitygates/show qualityprofiles/changelog qualityprofiles/inheritance qualityprofiles/projects qualityprofiles/search rules/repositories rules/search rules/show rules/tags settings/list_definitions settings/values sources/raw sources/scm sources/show user_groups/search user_groups/users user_tokens/search users/groups webhooks/deliveries webhooks/list webservices/list""".split())
+CLOUD_DOCUMENTED_V2 = {"@users/users", "@users/groups", "@users/roles", "@organizations/organizations",
+                       "@projects/projects", "@github-configurations"}
+
+
 class Client:
     def __init__(self, url, token, org=None, insecure=False, timeout=60):
         self.url = url.rstrip("/")
@@ -81,7 +88,7 @@ class Client:
     def paged_v2(self, path, key, refs="", **params):
         out, p = [], 1
         while True:
-            d = self.get(path, refs, pageIndex=p, pageSize=500, **params)
+            d = self.get(path, refs, pageIndex=p, pageSize=100 if path.startswith("@") else 500, **params)
             if not d or key not in d:
                 break
             out += d[key]
@@ -91,6 +98,8 @@ class Client:
         return out
 
     def load_catalog(self):
+        if self.org:
+            return
         d = self.get("api/webservices/list", include_internals="true")
         for ws in (d or {}).get("webServices", []):
             for a in ws.get("actions", []):
@@ -100,10 +109,12 @@ class Client:
         if path.startswith("api/v2/"):
             return "v2"
         if path.startswith("@"):
-            return "cloud api"
+            return "public (v2)" if path in CLOUD_DOCUMENTED_V2 else "undocumented"
+        if self.org:
+            return "public" if path[4:] in CLOUD_DOCUMENTED_V1 else "undocumented"
         if path in self.catalog:
             return "internal" if self.catalog[path] else "public"
-        return "undocumented" if self.org else "unlisted"
+        return "unlisted"
 
     def usage(self):
         rows = []

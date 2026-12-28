@@ -20,8 +20,8 @@ def collect(c, sample_size=30, log=print):
     c.load_catalog()
 
     log("instance…")
-    d["status"] = c.get("api/system/status", "1.1")
     if not cloud:
+        d["status"] = c.get("api/system/status", "1.1")
         d["upgrades"] = c.get("api/system/upgrades", "1.1")
         d["sysinfo"] = c.get("api/system/info", "1.1,1.5,2.1,2.5")
         d["plugins"] = (c.get("api/plugins/installed", "2.7,2.8,2.9,1.12") or {}).get("plugins")
@@ -36,9 +36,20 @@ def collect(c, sample_size=30, log=print):
             users = c.paged("api/users/search", "users", "1.2,1.10,2.5")
         d["users"] = users
     else:
-        d["organization"] = c.get("api/organizations/search", "1.5,2.5", organizations=c.org)
-        d["nav_org"] = c.get("api/navigation/organization", "1.5,2.5")
-        d["users"] = c.paged("api/organizations/search_members", "users", "1.2")
+        # Documented v2 API first; the DevOps binding is only exposed by the undocumented v1 call.
+        d["organization"] = c.get("api/organizations/search", "1.5,2.5", organizations=c.org, member="true")
+        org2 = (c.get("@organizations/organizations", "1.2", organizationKey=c.org) or [{}])[0]
+        org2 = dict(org2, id=org2.get("uuidV4") or org2.get("id"))  # v2 calls take the UUID
+        d["org_v2"] = org2
+        users = c.paged_v2("@users/users", "users", "1.2", organizationIds=org2.get("id")) if org2.get("id") else []
+        for u in users:
+            last = u.get("lastConnectionDate")
+            u["sonarQubeLastConnectionDate"] = last[:19] + "+0000" if last else None
+        d["users"] = users or c.paged("api/organizations/search_members", "users", "1.2")
+        if org2.get("id"):  # documented, but only enabled on some plans; recorded so the report shows whether it worked
+            groups2 = c.paged_v2("@users/groups", "groups", "1.9,2.2,2.3", organizationIds=org2["id"])
+            d["roles_v2"] = c.get("@users/roles", "1.9,2.2,2.3,3.8,5.7", resourceType="organization", resourceId=org2["id"],
+                                  principalType="group", principalIds=",".join(g["id"] for g in groups2)) if groups2 else None
         sca = c.get("@sca/feature-enabled", "8.1", organization=c.org)
         d["features"] = ["sca"] if (sca or {}).get("enabled") else ([] if sca else None)
     d["settings"] = {s["key"]: s.get("value", s.get("values", s.get("fieldValues")))
