@@ -1,0 +1,107 @@
+"""Tiny SonarQube Web API client (stdlib only) that records every endpoint it touches."""
+import json
+import ssl
+import urllib.error
+import urllib.parse
+import urllib.request
+
+# Endpoints that need ?organization= on SonarQube Cloud.
+ORG_PREFIXES = (
+    "api/projects/search", "api/components/search", "api/qualitygates/", "api/qualityprofiles/search",
+    "api/permissions/", "api/user_groups/", "api/rules/search", "api/organizations/search_members",
+    "api/webhooks/list", "api/navigation/organization", "api/project_tags/", "api/billing/",
+)
+
+
+class Client:
+    def __init__(self, url, token, org=None, insecure=False, timeout=60):
+        self.url = url.rstrip("/")
+        self.token = token
+        self.org = org
+        self.timeout = timeout
+        self.ctx = ssl.create_default_context()
+        if insecure:
+            self.ctx.check_hostname = False
+            self.ctx.verify_mode = ssl.CERT_NONE
+        self.calls = {}      # path -> {"ok": n, "fail": {status: n}, "refs": set()}
+        self.catalog = {}    # path -> True if flagged internal by api/webservices/list
+
+    def _record(self, path, status, refs):
+        c = self.calls.setdefault(path, {"ok": 0, "fail": {}, "refs": set()})
+        if status == 200:
+            c["ok"] += 1
+        else:
+            c["fail"][str(status)] = c["fail"].get(str(status), 0) + 1
+        c["refs"].update(r for r in refs.split(",") if r)
+
+    def get(self, path, refs="", **params):
+        """GET and decode JSON. Returns None on any error (the error is recorded, never raised)."""
+        params = {k: v for k, v in params.items() if v is not None}
+        if self.org and path.startswith(ORG_PREFIXES) and "organization" not in params:
+            params["organization"] = self.org
+        full = f"{self.url}/{path}"
+        if params:
+            full += "?" + urllib.parse.urlencode(params)
+        req = urllib.request.Request(full, headers={"Accept": "application/json"})
+        if self.token:
+            req.add_header("Authorization", f"Bearer {self.token}")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout, context=self.ctx) as r:
+                body = r.read().decode("utf-8", "replace")
+            self._record(path, 200, refs)
+            try:
+                return json.loads(body)
+            except ValueError:
+                return {"_text": body}
+        except urllib.error.HTTPError as e:
+            self._record(path, e.code, refs)
+        except Exception as e:  # network, TLS, timeout
+            self._record(path, type(e).__name__, refs)
+        return None
+
+    def paged(self, path, key, refs="", ps=500, cap=20000, **params):
+        """Collect all pages of a classic (p/ps) endpoint. Returns [] when the endpoint fails."""
+        out, p = [], 1
+        while len(out) < cap:
+            d = self.get(path, refs, p=p, ps=ps, **params)
+            if not d or key not in d:
+                break
+            out += d[key]
+            paging = d.get("paging") or d
+            total = paging.get("total", len(out))
+            if len(out) >= total or not d[key]:
+                break
+            p += 1
+        return out
+
+    def paged_v2(self, path, key, refs="", **params):
+        out, p = [], 1
+        while True:
+            d = self.get(path, refs, pageIndex=p, pageSize=500, **params)
+            if not d or key not in d:
+                break
+            out += d[key]
+            if len(out) >= d.get("page", {}).get("total", 0) or not d[key]:
+                break
+            p += 1
+        return out
+
+    def load_catalog(self):
+        d = self.get("api/webservices/list", include_internals="true")
+        for ws in (d or {}).get("webServices", []):
+            for a in ws.get("actions", []):
+                self.catalog[f"{ws['path']}/{a['key']}"] = bool(a.get("internal"))
+
+    def classify(self, path):
+        if path.startswith("api/v2/"):
+            return "v2"
+        if path in self.catalog:
+            return "internal" if self.catalog[path] else "public"
+        return "undocumented" if self.org else "unlisted"
+
+    def usage(self):
+        rows = []
+        for path, c in sorted(self.calls.items()):
+            rows.append({"path": path, "kind": self.classify(path), "ok": c["ok"], "fail": c["fail"],
+                         "refs": sorted(c["refs"], key=lambda r: [int(x) if x.isdigit() else 0 for x in r.split(".")])})
+        return rows
