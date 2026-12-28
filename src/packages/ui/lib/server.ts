@@ -175,12 +175,13 @@ export type ServeOptions = { open?: (url: string) => void; print?: (line: string
 
 /** Open the browser and serve until Ctrl+C or the Finish button. */
 export async function serve(server: UIServer, { open = openBrowser, print = console.log }: ServeOptions = {}) {
-  print(`Code Trust Review: open ${server.url} (it should open by itself). Press Ctrl+C to stop`);
   const interrupt = () => {
     print("");
     server.close().catch((error) => print(String(error)));
   };
+  // Listen before announcing the address, so a Ctrl+C sent as soon as it is printed is always handled.
   process.once("SIGINT", interrupt);
+  print(`Code Trust Review: open ${server.url} (it should open by itself). Press Ctrl+C to stop`);
   open(server.url);
   await server.closed;
   process.removeListener("SIGINT", interrupt);
