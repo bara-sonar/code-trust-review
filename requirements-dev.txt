@@ -1,0 +1,4 @@
+# Test tooling for CI only; the tool itself needs nothing beyond the standard library.
+# Hash is for the CPython 3.13 manylinux x86_64 wheel that the GitHub runner installs.
+coverage==7.18.1 \
+    --hash=sha256:bc797797d9b49b89fe0bfa9dc6bf4b4cfdcb4744c65745d8dfdd3a22c139c367

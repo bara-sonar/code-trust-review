@@ -12,7 +12,9 @@ esc = html.escape
 def load_advice(path):
     """advice.md: one '## <ref>' heading per question, free text underneath."""
     advice, ref = {}, None
-    for line in open(path, encoding="utf-8").read().splitlines():
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    for line in text.splitlines():
         m = re.match(r"^##\s+(\d+\.\d+)\b", line)
         if m:
             ref = m.group(1)

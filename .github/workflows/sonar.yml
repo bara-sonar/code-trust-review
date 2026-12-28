@@ -15,7 +15,7 @@ jobs:
           python-version: "3.13"
       - name: Test with coverage
         run: |
-          pip install coverage
+          pip install --only-binary :all: --require-hashes -r requirements-dev.txt
           coverage run -m unittest discover -s tests
           coverage xml
       - uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6.0.0
@@ -30,5 +30,5 @@ jobs:
             -Dsonar.sources=.
             -Dsonar.tests=tests
             -Dsonar.exclusions=tests/**,out/**
-            -Dsonar.python.coverage.reports=coverage.xml
+            -Dsonar.python.coverage.reportPaths=coverage.xml
             -Dsonar.python.version=3.13
