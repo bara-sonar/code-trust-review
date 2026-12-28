@@ -17,7 +17,8 @@ python review.py --url https://sonarqube.us --org <organisation-key> --customer 
 ```
 
 Optional: `--developers 400` and `--repos 900` let the tool score adoption (1.2) and coverage (1.3);
-`--sample 50` widens the per-project deep dive; `--insecure` for self-signed certificates.
+`--sample 50` widens the per-project deep dive; `--ca-file server.pem` trusts a self-signed certificate or private CA
+(certificate verification cannot be switched off).
 
 Output lands in `out/<customer>/`:
 
@@ -33,6 +34,17 @@ Output lands in `out/<customer>/`:
 1. Open `out/<customer>/answers.toml`, set `answer = "Yes" | "Partial" | "No" | "N/A"` and add notes.
    You can also override any automated answer by adding a block for its ref.
 2. Rebuild: `python review.py --customer "Acme" --offline`
+
+## Tests
+
+```
+python -m unittest discover -s tests -v
+
+# with coverage (7.10 or newer, only needed for development and CI)
+pip install coverage
+coverage run -m unittest discover -s tests
+coverage report
+```
 
 ## Changing the advice
 

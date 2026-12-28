@@ -4,3 +4,7 @@ out/
 __pycache__/
 probe.py
 cloud_ws.json
+coverage.xml
+.coverage
+.coverage.*
+htmlcov/

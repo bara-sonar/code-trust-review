@@ -71,16 +71,24 @@ QUESTIONS = [
 ]
 
 EVERYONE = {"anyone", "sonar-users", "members"}
-NOW = datetime.now(timezone.utc)
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%S%z"
 
 
-def days_ago(ts, default=None):
+def days_ago(ts, now, default=None):
     if not ts:
         return default
     try:
-        return (NOW - datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S%z")).days
+        return (now - datetime.strptime(ts, TIME_FORMAT)).days
     except ValueError:
         return default
+
+
+def collection_time(ts):
+    """When the data was collected, so re-scoring old data gives the same ages."""
+    try:
+        return datetime.strptime(ts or "", TIME_FORMAT)
+    except ValueError:
+        return datetime.now(timezone.utc)
 
 
 def share(n, total):
@@ -103,13 +111,16 @@ def names(items, n=6):
 class Review:
     def __init__(self, d, developers=None, repos=None):
         self.d, self.developers, self.repos = d, developers, repos
+        self.now = collection_time(d.get("collectedAt"))
         self.sample = d.get("sample") or []
         self.projects = d.get("projects") or []
+        self.projects_unknown = "projects" in d and d["projects"] is None
         self.gates = d.get("gates") or []
         self.custom_gates = [g for g in self.gates if not g.get("isBuiltIn")]
         self.default_gate = next((g for g in self.gates if g.get("isDefault")), None)
-        overridden = {k for g in self.gates if not g.get("isDefault") for k in g.get("projects", [])}
+        overridden = {k for g in self.gates if not g.get("isDefault") for k in g.get("projects") or []}
         self.overridden = overridden
+        self.unknown_gates = [g for g in self.gates if not g.get("isDefault") and g.get("projects") is None]
         if self.default_gate is not None:
             self.default_gate["projects"] = [p["key"] for p in self.projects if p["key"] not in overridden]
         self.ext_plugins = [p for p in (d.get("plugins") or []) if p.get("type") == "EXTERNAL"]
@@ -128,6 +139,10 @@ class Review:
             except Exception as e:  # one broken rule must not sink the report
                 out[ref] = (None, f"rule error: {type(e).__name__}: {e}")
         return out
+
+    def _with(self, field):
+        """Sampled projects for which this list could be fetched (None means the call failed)."""
+        return [s for s in self.sample if s.get(field) is not None]
 
     # ---- 1. Preliminary -------------------------------------------------------------
     def q1_1(self):
@@ -152,15 +167,17 @@ class Review:
         users = self.d.get("users") or []
         if not users:
             return None, "User list not available to this token."
-        active = [u for u in users if days_ago(u.get("sonarQubeLastConnectionDate") or u.get("lastConnectionDate"), 9999) <= 90]
+        active = [u for u in users if days_ago(u.get("sonarQubeLastConnectionDate") or u.get("lastConnectionDate"), self.now, 9999) <= 90]
         dated = any(u.get("sonarQubeLastConnectionDate") or u.get("lastConnectionDate") for u in users)
         ev = f"{len(users)} user accounts" + (f", {len(active)} signed in during the last 90 days." if dated else " (last sign-in dates are not exposed here).")
         if self.developers:
-            r = share(len(active) or len(users), self.developers)
+            r = share(len(active) if dated else len(users), self.developers)
             return grade(r, 0.75, 0.4), ev + f" That is {pct(r)} of {self.developers} developers."
         return None, ev + " Pass --developers N to score adoption automatically."
 
     def q1_3(self):
+        if self.projects_unknown:
+            return None, "Project list not readable."
         analysed = [p for p in self.projects if p.get("lastAnalysisDate")]
         ev = f"{len(analysed)} analysed projects ({len(self.projects)} exist in Sonar)."
         if self.repos:
@@ -171,41 +188,60 @@ class Review:
     def q1_4(self):
         if not self.sample:
             return None, "No analysed projects to inspect."
+        sample = self._with("analyses")
+        if not sample:
+            return None, "Analysis history not readable."
         cis, auto = Counter(), 0
-        for s in self.sample:
+        for s in sample:
             recent = [a.get("ci") for a in s["analyses"][:10]]
             good = [x for x in recent if x and x.lower() not in ("undetected", "unknown")]
             if recent and len(good) >= len(recent) / 2:
                 auto += 1
                 cis.update(set(good))
-        r = share(auto, len(self.sample))
-        ev = f"{auto}/{len(self.sample)} sampled projects are analysed from a detected CI" + (f" ({names(c for c, _ in cis.most_common())})." if cis else ".")
+        r = share(auto, len(sample))
+        ev = f"{auto}/{len(sample)} sampled projects are analysed from a detected CI" + (f" ({names(c for c, _ in cis.most_common())})." if cis else ".")
         if cis.get("Autoscan"):
             ev += " 'Autoscan' is SonarQube Cloud automatic analysis: automated, but it cannot fail a pipeline or import coverage."
         return grade(r, 0.75, 0.25), ev
 
+    def _org_unreadable(self):
+        """Cloud only: neither source of organisation details answered."""
+        return not ((self.d.get("organization") or {}).get("organizations") or self.d.get("nav_org"))
+
     def q1_5(self):
         d = self.d
         if d["cloud"]:
+            if self._org_unreadable():
+                return None, "Organisation details not readable with this token."
             org = ((d.get("organization") or {}).get("organizations") or [{}])[0]
             alm = (org.get("alm") or {}).get("key") or (((d.get("nav_org") or {}).get("organization") or {}).get("alm") or {}).get("key")
             return ("Yes", f"Organisation is bound to {alm}.") if alm else ("No", "Organisation is not bound to a DevOps platform.")
-        configured = [k for k, v in (d.get("alm") or {}).items() if v]
+        if d.get("alm") is None:
+            return None, "DevOps platform settings not readable with this token."
+        configured = [k for k, v in d["alm"].items() if v]
         onboarding = (d.get("sysinfo") or {}).get("Onboarding") or {}
         bound = len(d.get("bindings") or []) or sum(v for k, v in onboarding.items() if k.startswith("Bound Projects"))
         if not configured:
             return "No", "No DevOps platform integration is configured; analysis is token-only."
-        r = share(bound, len(self.projects))
+        if self.projects_unknown:
+            return None, f"Configured: {names(configured)}. Project list not readable, so binding coverage is unknown."
+        if d.get("bindings") is None and not onboarding:
+            return None, f"Configured: {names(configured)}. Project bindings not readable, so binding coverage is unknown."
+        r =share(bound, len(self.projects))
         return ("Yes" if r >= 0.5 else "Partial"), f"Configured: {names(configured)}. {bound}/{len(self.projects)} projects bound ({pct(r)})."
 
     def q1_6(self):
         if not self.sample:
             return None, "No analysed projects to inspect."
-        if all(s.get("prs") is None for s in self.sample):
-            return "No", "Pull request analysis is not available on this instance (edition without PR analysis)."
-        n = sum(1 for s in self.sample if s.get("prs"))
-        r = share(n, len(self.sample))
-        return grade(r, 0.5, 0.01), f"{n}/{len(self.sample)} sampled projects have analysed pull requests. Decoration inside the PR depends on the DevOps binding (see 1.5)."
+        known = [s for s in self.sample if s.get("prs") is not None]
+        if not known:
+            edition = ((self.d.get("sysinfo") or {}).get("System") or {}).get("Edition") or ""
+            if not self.d["cloud"] and edition.lower() == "community":
+                return "No", "Pull request analysis is not available on this instance (edition without PR analysis)."
+            return None, "Pull request lists not readable with this token."
+        n = sum(1 for s in known if s["prs"])
+        r = share(n, len(known))
+        return grade(r, 0.5, 0.01), f"{n}/{len(known)} sampled projects have analysed pull requests. Decoration inside the PR depends on the DevOps binding (see 1.5)."
 
     def q1_7(self):
         known = [s for s in self.sample if "qgWait" in s]
@@ -236,8 +272,8 @@ class Review:
         users = self.d.get("users") or []
         if not users or not any("sonarLintLastConnectionDate" in u for u in users):
             return None, "IDE connection dates are not exposed to this token."
-        active = [u for u in users if days_ago(u.get("sonarQubeLastConnectionDate"), 9999) <= 90] or users
-        ide = [u for u in users if days_ago(u.get("sonarLintLastConnectionDate"), 9999) <= 90]
+        active = [u for u in users if days_ago(u.get("sonarQubeLastConnectionDate") or u.get("lastConnectionDate"), self.now, 9999) <= 90] or users
+        ide = [u for u in users if days_ago(u.get("sonarLintLastConnectionDate"), self.now, 9999) <= 90]
         r = share(len(ide), len(active))
         return grade(r, 0.3, 0.001), f"{len(ide)} of {len(active)} active users connected an IDE (Connected Mode) in the last 90 days ({pct(r)})."
 
@@ -294,8 +330,11 @@ class Review:
             if perm == "scan" and {x.lower() for x in g} & EVERYONE:
                 problems.append("Execute Analysis is granted to every user rather than CI service accounts")
         ev = "; ".join(parts) + "."
+        unsized = bool(self.holders("admin")[0]) and not self.d.get("groups")
+        if unsized:
+            ev += " Group member counts were unreadable, so the number of administrators is unknown."
         if not problems:
-            return "Yes", ev
+            return ("Partial" if unsized else "Yes"), ev
         severe = [p for p in problems if "Execute Analysis is granted to every user" not in p]
         return ("No" if severe else "Partial"), ev + " Issues: " + "; ".join(problems) + "."
 
@@ -312,8 +351,10 @@ class Review:
     def q2_5(self):
         d, s = self.d, self.d.get("settings") or {}
         if d["cloud"]:
+            if self._org_unreadable():
+                return None, "Organisation details not readable with this token."
             org = ((d.get("organization") or {}).get("organizations") or [{}])[0]
-            alm = org.get("alm") or ((d.get("nav_org") or {}).get("organization") or {}).get("alm") or {}
+            alm = org.get("alm") or((d.get("nav_org") or {}).get("organization") or {}).get("alm") or {}
             if alm.get("membersSync"):
                 return "Yes", f"Members are synchronised from {alm.get('key')}."
             return ("Partial", f"Bound to {alm.get('key')} but member sync is off.") if alm.get("key") else ("No", "Organisation is not bound to a DevOps platform.")
@@ -323,12 +364,16 @@ class Review:
         scim = str(s.get("sonar.scim.enabled", "")).lower() == "true"
         if prov or auto or managed or scim:
             return "Yes", f"Users and groups are provisioned automatically ({prov or ('SCIM' if scim else 'DevOps platform')}); {len(managed)} managed groups."
+        if not (d.get("users") or d.get("groups") or d.get("settings")):
+            return None, "Users, groups and settings not readable with this token."
         providers = Counter(u.get("externalProvider") for u in d.get("users") or [] if u.get("externalProvider") not in (None, "sonarqube"))
         if providers:
             return "Partial", f"Users sign in through {names(providers)} (just-in-time), but groups and permissions are not synchronised."
         return "No", "No external provisioning: users and groups are managed by hand in SonarQube."
 
     def q2_6(self):
+        if self.projects_unknown:
+            return None, "Project list not readable."
         keys = [p["key"] for p in self.projects]
         if len(keys) < 5:
             return "N/A", f"Only {len(keys)} projects: too few to judge a convention."
@@ -363,7 +408,9 @@ class Review:
         if g.get("isBuiltIn"):
             return "Yes", f"Default gate is the built-in '{g['name']}'."
         cayc = g.get("caycStatus")
-        ev = f"Default gate is custom: '{g['name']}' (Clean as You Code status: {cayc})."
+        if cayc is None:
+            return None, f"Default gate is custom: '{g['name']}', but its Clean as You Code status is not readable."
+        ev =f"Default gate is custom: '{g['name']}' (Clean as You Code status: {cayc})."
         return ("No" if cayc == "non-compliant" else "Yes"), ev
 
     def q3_2(self):
@@ -372,7 +419,10 @@ class Review:
             return None, "Quality gates not readable."
         if not cg:
             return "N/A", "No custom gates."
-        bad = [g["name"] for g in cg if g.get("caycStatus") == "non-compliant"]
+        unknown = [g["name"] for g in cg if g.get("caycStatus") is None]
+        if unknown:
+            return None, f"Clean as You Code status not readable for: {names(unknown)}."
+        bad =[g["name"] for g in cg if g.get("caycStatus") == "non-compliant"]
         ev = f"{len(cg) - len(bad)}/{len(cg)} custom gates keep the Sonar way conditions." + (f" Not extending it: {names(bad)}." if bad else "")
         return ("Yes" if not bad else "Partial" if len(bad) < len(cg) else "No"), ev
 
@@ -393,6 +443,11 @@ class Review:
                 heavy.append(g["name"])
         if none:
             return "No", f"Gates in use without any New Code condition: {names(none)}."
+        for g in self.unknown_gates:  # may or may not be in use
+            conditions = g.get("conditions", [])
+            new = sum(1 for c in conditions if c["metric"].startswith("new_"))
+            if not new or len(conditions) - new > new:
+                return self._unknown_usage()
         if heavy:
             return "Partial", f"Gates dominated by overall-code conditions: {names(heavy)}."
         return "Yes", f"All {len(used)} gate(s) in use focus on New Code."
@@ -421,8 +476,13 @@ class Review:
             return ("No" if len({i.split(':')[0] for i in issues}) >= len(self.custom_gates) / 2 else "Partial"), "Placeholder or inconsistent conditions: " + names(issues, 8) + "."
         return "Yes", f"No placeholder conditions found in {len(self.custom_gates)} custom gate(s)."
 
+    def _unknown_usage(self):
+        return None, f"Project list not readable for gate(s): {names(g['name'] for g in self.unknown_gates)}."
+
     def q3_5(self):
-        m = self.d.get("measures") or {}
+        if self.unknown_gates:
+            return self._unknown_usage()
+        m =self.d.get("measures") or {}
         rows, tot, fail = [], 0, 0
         for g in self.gates:
             st = [m.get(k, {}).get("alert_status") for k in g.get("projects", [])]
@@ -452,7 +512,9 @@ class Review:
     def q3_7(self):
         if not self.gates:
             return None, "Quality gates not readable."
-        unused = [g["name"] for g in self.custom_gates if not g.get("isDefault") and not g.get("projects")]
+        if self.unknown_gates:
+            return self._unknown_usage()
+        unused =[g["name"] for g in self.custom_gates if not g.get("isDefault") and not g.get("projects")]
         return ("Yes", f"Custom gates with no project: {names(unused)}.") if unused else ("No", "Every custom gate is used by at least one project.")
 
     def q3_8(self):
@@ -477,19 +539,33 @@ class Review:
         ps = [p for p in self.d.get("profiles") or [] if not main or p["language"] in main]
         return main, ps
 
+    def _copied(self, ps):
+        """In-use custom profiles whose top-most parent is not built-in."""
+        by_key = {p["key"]: p for p in self.d.get("profiles") or []}
+
+        def root(p):
+            while p.get("parentKey") in by_key:
+                p = by_key[p["parentKey"]]
+            return p
+
+        return [p for p in ps if not p.get("isBuiltIn") and (p.get("isDefault") or p.get("projectCount"))
+                and not root(p).get("isBuiltIn")]
+
     def q4_1(self):
         main, ps = self._lang_profiles()
         if not ps:
             return None, "Quality profiles not readable."
         deltas = self.d.get("profile_deltas") or {}
-        if not deltas:
+        copied = self._copied(ps)
+        if not copied:
             return "Yes", f"Profiles in use for {names(main) or 'all languages'} are built-in or inherit from Sonar way."
+        unknown = [p["name"] for p in copied if not (deltas.get(p["key"]) or {}).get("sonarWay")]
+        if unknown:
+            return None, f"Copied (non-inherited) profiles in use, but they could not be compared with Sonar way: {names(unknown)}."
         notes, worst = [], "Partial"
-        for p in ps:
-            dl = deltas.get(p["key"])
-            if not dl:
-                continue
-            age = days_ago(p.get("userUpdatedAt") or p.get("rulesUpdatedAt"))
+        for p in copied:
+            dl = deltas[p["key"]]
+            age = days_ago(p.get("userUpdatedAt") or p.get("rulesUpdatedAt"), self.now)
             miss = share(dl["missing"], dl["sonarWay"])
             notes.append(f"'{p['name']}' ({p['language']}) misses {dl['missing']} of {dl['sonarWay']} Sonar way rules, adds {dl['extra']}, last edited {age if age is not None else '?'} days ago")
             if miss > 0.1 or (age or 0) > 365:
@@ -526,7 +602,7 @@ class Review:
     def q5_1(self):
         if not self.projects:
             return None, "Project list not readable."
-        stale = [p for p in self.projects if days_ago(p.get("lastAnalysisDate"), 99999) > 28]
+        stale = [p for p in self.projects if days_ago(p.get("lastAnalysisDate"), self.now, 99999) > 28]
         never = [p for p in stale if not p.get("lastAnalysisDate")]
         r = share(len(stale), len(self.projects))
         oldest = sorted((p for p in stale if p.get("lastAnalysisDate")), key=lambda p: p["lastAnalysisDate"])
@@ -534,7 +610,7 @@ class Review:
         return ("No" if not stale else "Partial" if r <= 0.2 else "Yes"), ev
 
     def q5_2(self):
-        ages = [a for a in (days_ago(p.get("lastAnalysisDate")) for p in self.projects) if a is not None]
+        ages = [a for a in (days_ago(p.get("lastAnalysisDate"), self.now) for p in self.projects) if a is not None]
         if not ages:
             return ("No", "No project has ever been analysed.") if self.projects else (None, "Project list not readable.")
         week = sum(1 for a in ages if a <= 7)
@@ -542,7 +618,7 @@ class Review:
 
     def q5_3(self):
         m = self.d.get("measures") or {}
-        if not m:
+        if not any(v.get("ncloc") for v in m.values()):
             return None, "No size data."
         sizes = sorted(((int(float(v.get("ncloc") or 0)), k) for k, v in m.items()), reverse=True)
         huge = [(n, k) for n, k in sizes if n >= 500_000]
@@ -558,6 +634,8 @@ class Review:
         if slow:
             ev += " Slowest server-side processing: " + ", ".join(f"{k} {mn:.1f} min" for mn, k in slow) + "."
         ev += " Scanner-side duration is only visible in CI logs."
+        if huge and not dur:
+            return None, ev + " No analysis durations were readable, so performance cannot be judged."
         worst = slow[0][0] if slow else 0
         return ("No" if worst > 30 else "Partial" if worst > 15 else "Yes"), ev
 
@@ -565,10 +643,14 @@ class Review:
         if not self.sample:
             return None, "No analysed projects to inspect."
         m, ok, notes = self.d.get("measures") or {}, 0, Counter()
-        for s in self.sample:
-            ncd = s.get("ncd") or self.d.get("ncd") or {}
-            t, val = ncd.get("type", "?"), ncd.get("value")
-            versions = {a.get("version") for a in s["analyses"]} - {None, "not provided"}
+        known = [(s, ncd) for s, ncd in ((s, s.get("ncd") or self.d.get("ncd") or {}) for s in self.sample)
+                 if ncd.get("type") not in (None, "?")
+                 and not (ncd["type"] == "PREVIOUS_VERSION" and s["analyses"] is None)]  # versions unknown
+        if not known:
+            return None, "New Code definition not readable for any sampled project."
+        for s, ncd in known:
+            t, val = ncd["type"], ncd.get("value")
+            versions = {a.get("version") for a in s["analyses"] or []} - {None, "not provided"}
             new_lines = int(float(m.get(s["key"], {}).get("new_lines") or 0))
             bad = None
             if t == "PREVIOUS_VERSION" and len(versions) < 2:
@@ -581,33 +663,39 @@ class Review:
                 bad = "New Code covers a large share of the project"
             notes[bad or f"{t} (fine)"] += 1
             ok += not bad
-        r = share(ok, len(self.sample))
-        return grade(r, 0.8, 0.5), f"{ok}/{len(self.sample)} sampled projects have a sensible New Code definition. Breakdown: " + "; ".join(f"{k}: {v}" for k, v in notes.most_common()) + "."
+        r = share(ok, len(known))
+        return grade(r, 0.8, 0.5), f"{ok}/{len(known)} sampled projects have a sensible New Code definition. Breakdown: " + "; ".join(f"{k}: {v}" for k, v in notes.most_common()) + "."
 
     def q5_5(self):
         if not self.sample:
             return None, "No analysed projects to inspect."
-        n = sum(1 for s in self.sample if len(s.get("branches") or []) > 1)
-        r = share(n, len(self.sample))
-        return grade(r, 0.5, 0.01), f"{n}/{len(self.sample)} sampled projects analyse branches other than main."
+        sample = self._with("branches")
+        if not sample:
+            return None, "Branch lists not readable."
+        n = sum(1 for s in sample if len(s["branches"]) > 1)
+        r = share(n, len(sample))
+        return grade(r, 0.5, 0.01), f"{n}/{len(sample)} sampled projects analyse branches other than main."
 
     def q5_6(self):
         if not self.sample:
             return None, "No analysed projects to inspect."
+        sample = self._with("analyses")
+        if not sample:
+            return None, "Analysis history not readable."
         gaps, versioned = [], 0
-        for s in self.sample:
+        for s in sample:
             ds = sorted(datetime.strptime(a["date"], "%Y-%m-%dT%H:%M:%S%z") for a in s["analyses"])
             if len(ds) > 1:
                 gaps.append(median((b - a).total_seconds() / 86400 for a, b in zip(ds, ds[1:])))
             versioned += len({a.get("version") for a in s["analyses"]} - {None, "not provided"}) >= 2
         med = median(gaps) if gaps else None
         regular = med is not None and med <= 7
-        vr = share(versioned, len(self.sample))
-        ev = (f"Median gap between main-branch analyses: {med:.1f} days. " if med is not None else "Too few analyses to measure cadence. ") + f"{versioned}/{len(self.sample)} sampled projects change their version between analyses."
+        vr = share(versioned, len(sample))
+        ev = (f"Median gap between main-branch analyses: {med:.1f} days. " if med is not None else "Too few analyses to measure cadence. ") + f"{versioned}/{len(sample)} sampled projects change their version between analyses."
         return ("Yes" if regular and vr >= 0.5 else "Partial" if regular or vr >= 0.5 else "No"), ev
 
     def q5_7(self):
-        s = [x for x in self.sample if x.get("permUsers") is not None]
+        s = [x for x in self.sample if x.get("permUsers") is not None and x.get("permGroups") is not None]
         if not s or not any(x["permUsers"] or x["permGroups"] for x in s):
             return None, "Project permissions not readable with this token."
         good = sum(1 for x in s if x["permUsers"] <= 1 and x["permGroups"] >= 1)
@@ -617,6 +705,8 @@ class Review:
     def q5_8(self):
         if not self.gates or not self.projects:
             return None, "Quality gates not readable."
+        if self.unknown_gates:
+            return self._unknown_usage()
         r = share(len(self.overridden), len(self.projects))
         by = [f"'{g['name']}' {len(g['projects'])}" for g in self.gates if not g.get("isDefault") and g.get("projects")]
         if not self.overridden:
@@ -641,7 +731,12 @@ class Review:
     def q6_2(self):
         if self.d["cloud"]:
             return "N/A", "SonarQube Server only."
-        vw = [x for x in self.d.get("views") or [] if x.get("qualifier") == "VW"]
+        edition = (((self.d.get("sysinfo") or {}).get("System") or {}).get("Edition") or "").lower()
+        if edition in ("community", "developer") and not self.d.get("views"):
+            return "N/A", f"Portfolios are not available in {edition.title()} edition."
+        if self.d.get("views") is None:
+            return None, "Portfolio list not readable."
+        vw =[x for x in self.d.get("views") or [] if x.get("qualifier") == "VW"]
         if not vw:
             return "N/A", "No portfolios."
         modes = Counter(x.get("selectionMode") or "?" for x in vw)
@@ -688,7 +783,8 @@ def basics(d):
     out = [
         ("Instance", d["url"] + (f" (organisation {d['org']})" if d.get("org") else "")),
         ("Installed version", "SonarQube Cloud" if d["cloud"] else f"{(d.get('status') or {}).get('version', '?')} {sysi.get('Edition', '')}".strip()),
-        ("Lines of code", f"{loc:,} (sum of main branches)" + (f"; licence: {lic.get('loc', '?'):,} of {lic.get('maxLoc', '?'):,}" if lic.get("maxLoc") else "")),
+        ("Lines of code", f"{loc:,} (sum of main branches)" + (f"; licence: {lic['loc']:,} of {lic['maxLoc']:,}"
+                                                             if all(isinstance(lic.get(k), (int, float)) for k in ("loc", "maxLoc")) else "")),
         ("Total projects", str(len(d.get("projects") or []))),
         ("DevOps platform(s)", ", ".join(a for a in alm if a) or "none configured"),
         ("User accounts", str(len(d.get("users") or [])) if d.get("users") else "not readable"),

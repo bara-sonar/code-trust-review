@@ -21,15 +21,19 @@ CLOUD_DOCUMENTED_V2 = {"@users/users", "@users/groups", "@users/roles", "@organi
 
 
 class Client:
-    def __init__(self, url, token, org=None, insecure=False, timeout=60):
+    def __init__(self, url, token, org=None, ca_file=None, timeout=60, api_url=None):
         self.url = url.rstrip("/")
+        parts = urllib.parse.urlsplit(self.url)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise ValueError(f"URL must start with http:// or https://, got {url!r}")
+        # SonarQube Cloud's newer API lives on api.<host>
+        self.api_url = (api_url or f"{parts.scheme}://api.{parts.netloc}{parts.path}").rstrip("/")
         self.token = token
         self.org = org
         self.timeout = timeout
         self.ctx = ssl.create_default_context()
-        if insecure:
-            self.ctx.check_hostname = False
-            self.ctx.verify_mode = ssl.CERT_NONE
+        if ca_file:  # trust a private CA or self-signed server certificate, without switching verification off
+            self.ctx.load_verify_locations(ca_file)
         self.calls = {}      # path -> {"ok": n, "fail": {status: n}, "refs": set()}
         self.catalog = {}    # path -> True if flagged internal by api/webservices/list
 
@@ -46,9 +50,8 @@ class Client:
         params = {k: v for k, v in params.items() if v is not None}
         if self.org and path.startswith(ORG_PREFIXES) and "organization" not in params:
             params["organization"] = self.org
-        if path.startswith("@"):  # SonarQube Cloud's newer API lives on api.<host>
-            scheme, host = self.url.split("://", 1)
-            full = f"{scheme}://api.{host}/{path[1:]}"
+        if path.startswith("@"):
+            full = f"{self.api_url}/{path[1:]}"
         else:
             full = f"{self.url}/{path}"
         if params:
@@ -71,11 +74,13 @@ class Client:
         return None
 
     def paged(self, path, key, refs="", ps=500, cap=20000, **params):
-        """Collect all pages of a classic (p/ps) endpoint. Returns [] when the endpoint fails."""
+        """Collect all pages of a classic (p/ps) endpoint. Returns None when the first page fails."""
         out, p = [], 1
         while len(out) < cap:
             d = self.get(path, refs, p=p, ps=ps, **params)
             if not d or key not in d:
+                if p == 1:
+                    return None
                 break
             out += d[key]
             paging = d.get("paging") or d
@@ -86,10 +91,13 @@ class Client:
         return out
 
     def paged_v2(self, path, key, refs="", **params):
+        """Collect all pages of a v2 (pageIndex/pageSize) endpoint. Returns None when the first page fails."""
         out, p = [], 1
         while True:
             d = self.get(path, refs, pageIndex=p, pageSize=100 if path.startswith("@") else 500, **params)
             if not d or key not in d:
+                if p == 1:
+                    return None
                 break
             out += d[key]
             if len(out) >= d.get("page", {}).get("total", 0) or not d[key]:

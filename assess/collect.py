@@ -38,11 +38,12 @@ def collect(c, sample_size=30, log=print):
     else:
         # Documented v2 API first; the DevOps binding is only exposed by the undocumented v1 call.
         d["organization"] = c.get("api/organizations/search", "1.5,2.5", organizations=c.org, member="true")
-        org2 = (c.get("@organizations/organizations", "1.2", organizationKey=c.org) or [{}])[0]
+        orgs = c.get("@organizations/organizations", "1.2", organizationKey=c.org)
+        org2 = (orgs or [{}])[0]
         org2 = dict(org2, id=org2.get("uuidV4") or org2.get("id"))  # v2 calls take the UUID
-        d["org_v2"] = org2
-        users = c.paged_v2("@users/users", "users", "1.2", organizationIds=org2.get("id")) if org2.get("id") else []
-        for u in users:
+        d["org_v2"] = org2 if orgs else None
+        users = c.paged_v2("@users/users", "users", "1.2", organizationIds=org2.get("id")) if org2.get("id") else None
+        for u in users or []:
             last = u.get("lastConnectionDate")
             u["sonarQubeLastConnectionDate"] = last[:19] + "+0000" if last else None
         d["users"] = users or c.paged("api/organizations/search_members", "users", "1.2")
@@ -52,8 +53,9 @@ def collect(c, sample_size=30, log=print):
                                   principalType="group", principalIds=",".join(g["id"] for g in groups2)) if groups2 else None
         sca = c.get("@sca/feature-enabled", "8.1", organization=c.org)
         d["features"] = ["sca"] if (sca or {}).get("enabled") else ([] if sca else None)
-    d["settings"] = {s["key"]: s.get("value", s.get("values", s.get("fieldValues")))
-                     for s in (c.get("api/settings/values", "2.1,2.5,misc", keys=",".join(SETTING_KEYS)) or {}).get("settings", [])}
+    values = c.get("api/settings/values", "2.1,2.5,misc", keys=",".join(SETTING_KEYS))
+    d["settings"] = None if values is None else {s["key"]: s.get("value", s.get("values", s.get("fieldValues")))
+                                                 for s in values.get("settings", [])}
     d["webhooks"] = (c.get("api/webhooks/list", "6.3") or {}).get("webhooks")
 
     log("permissions…")
@@ -65,9 +67,11 @@ def collect(c, sample_size=30, log=print):
     log("projects…")
     projects = c.paged("api/projects/search", "components", "1.3,2.6,5.1,5.2")
     if not projects:  # non-admin token: fall back to the internal endpoint the Projects page uses
-        projects = [dict(p, lastAnalysisDate=p.get("analysisDate"))
-                    for p in c.paged("api/components/search_projects", "components", "1.3,2.6,5.1,5.2", f="analysisDate")]
-    d["projects"] = projects
+        fallback = c.paged("api/components/search_projects", "components", "1.3,2.6,5.1,5.2", f="analysisDate")
+        if fallback is not None:
+            projects = [dict(p, lastAnalysisDate=p.get("analysisDate")) for p in fallback]
+    d["projects"] = projects  # None = could not be listed
+    projects = projects or []
     keys = [p["key"] for p in projects]
     metrics = "ncloc,ncloc_language_distribution,alert_status,new_lines"
     measures = {}
@@ -92,21 +96,24 @@ def collect(c, sample_size=30, log=print):
     d["measures"] = measures
 
     log("quality gates…")
-    gates = (c.get("api/qualitygates/list", "3.1,3.2,3.6") or {}).get("qualitygates", [])
-    for g in gates:
+    gates = (c.get("api/qualitygates/list", "3.1,3.2,3.6") or {}).get("qualitygates")
+    for g in gates or []:
         shown = c.get("api/qualitygates/show", "3.2,3.3,3.4", name=g["name"]) or {}
         g["conditions"] = shown.get("conditions", g.get("conditions", []))
         g["caycStatus"] = shown.get("caycStatus", g.get("caycStatus"))
         if not g.get("isDefault"):
-            g["projects"] = [p["key"] for p in c.paged("api/qualitygates/search", "results", "3.5,3.7,5.8", ps=500, gateName=g["name"], selected="selected")]
+            found = c.paged("api/qualitygates/search", "results", "3.5,3.7,5.8", ps=500, gateName=g["name"], selected="selected")
+            g["projects"] = None if found is None else [p["key"] for p in found]
         if not g.get("isBuiltIn"):
-            g["delegUsers"] = len((c.get("api/qualitygates/search_users", "3.8", gateName=g["name"], selected="selected") or {}).get("users", []))
-            g["delegGroups"] = len((c.get("api/qualitygates/search_groups", "3.8", gateName=g["name"], selected="selected") or {}).get("groups", []))
+            for field, what in (("delegUsers", "users"), ("delegGroups", "groups")):
+                found = c.get(f"api/qualitygates/search_{what}", "3.8", gateName=g["name"], selected="selected")
+                g[field] = None if found is None else len(found.get(what, []))
     d["gates"] = gates
 
     log("quality profiles…")
-    profiles = (c.get("api/qualityprofiles/search", "4.1,4.2,4.3") or {}).get("profiles", [])
+    profiles = (c.get("api/qualityprofiles/search", "4.1,4.2,4.3") or {}).get("profiles")
     d["profiles"] = profiles
+    profiles = profiles or []
     lang_loc = {}
     for m in measures.values():
         for part in (m.get("ncloc_language_distribution") or "").split(";"):
@@ -119,7 +126,8 @@ def collect(c, sample_size=30, log=print):
     d["main_langs"] = main
 
     def rule_keys(pkey):
-        return {r["key"] for r in c.paged("api/rules/search", "rules", "4.1", cap=10000, qprofile=pkey, activation="true", f="name")}
+        rules = c.paged("api/rules/search", "rules", "4.1", cap=10000, qprofile=pkey, activation="true", f="name")
+        return None if rules is None else {r["key"] for r in rules}
 
     deltas, by_key = {}, {p["key"]: p for p in profiles}
     for lang in main:
@@ -135,6 +143,8 @@ def collect(c, sample_size=30, log=print):
                 continue
             base = rule_keys(sway["key"])
             mine = rule_keys(p["key"])
+            if base is None or mine is None:
+                continue  # no delta: the review leaves the question pending
             deltas[p["key"]] = {"missing": len(base - mine), "extra": len(mine - base), "sonarWay": len(base)}
     d["profile_deltas"] = deltas
 
@@ -142,7 +152,7 @@ def collect(c, sample_size=30, log=print):
     d["views"] = None
     if not cloud:
         vw = c.paged("api/components/search", "components", "6.1,6.2", qualifiers="VW,APP")
-        if "api/components/search" in c.calls and c.calls["api/components/search"]["ok"]:
+        if vw is not None:
             d["views"] = vw
             for v in vw:
                 if v.get("qualifier") == "VW":
@@ -158,30 +168,31 @@ def collect(c, sample_size=30, log=print):
         s = {"key": k, "name": p.get("name", k)}
         s["branches"] = (c.get("api/project_branches/list", "5.5", project=k) or {}).get("branches")
         s["prs"] = (c.get("api/project_pull_requests/list", "1.6", project=k) or {}).get("pullRequests")
-        an = (c.get("api/project_analyses/search", "1.4,5.4,5.6", project=k, ps=100) or {}).get("analyses") or []
-        s["analyses"] = [{"date": a["date"], "version": a.get("projectVersion"), "ci": a.get("detectedCI")} for a in an]
+        an = (c.get("api/project_analyses/search", "1.4,5.4,5.6", project=k, ps=100) or {}).get("analyses")
+        s["analyses"] = None if an is None else [{"date": a["date"], "version": a.get("projectVersion"), "ci": a.get("detectedCI")} for a in an]
         s["gateStatus"] = (c.get("api/qualitygates/project_status", "3.5", projectKey=k) or {}).get("projectStatus")
-        s["settings"] = {x["key"]: x.get("values", x.get("value")) for x in
-                         (c.get("api/settings/values", "misc", component=k, keys=",".join(PROJECT_SETTING_KEYS)) or {}).get("settings", [])
-                         if not x.get("inherited")}
-        s["permUsers"] = sum(1 for x in c.paged("api/permissions/users", "users", "5.7", ps=100, projectKey=k) if x.get("permissions"))
-        s["permGroups"] = sum(1 for x in c.paged("api/permissions/groups", "groups", "5.7", ps=100, projectKey=k) if x.get("permissions"))
+        found = c.get("api/settings/values", "misc", component=k, keys=",".join(PROJECT_SETTING_KEYS))
+        s["settings"] = None if found is None else {x["key"]: x.get("values", x.get("value"))
+                                                    for x in found.get("settings", []) if not x.get("inherited")}
+        for field, what in (("permUsers", "users"), ("permGroups", "groups")):
+            found = c.paged(f"api/permissions/{what}", what, "5.7", ps=100, projectKey=k)
+            s[field] = None if found is None else sum(1 for x in found if x.get("permissions"))
         if cloud:
-            leak = {x["key"]: x.get("value") for x in (c.get("api/settings/values", "5.4", component=k, keys="sonar.leak.period,sonar.leak.period.type") or {}).get("settings", [])}
+            found = c.get("api/settings/values", "5.4", component=k, keys="sonar.leak.period,sonar.leak.period.type")
+            leak = {x["key"]: x.get("value") for x in (found or {}).get("settings", [])}
             kind = {"previous_version": "PREVIOUS_VERSION", "days": "NUMBER_OF_DAYS", "date": "SPECIFIC_DATE", "version": "SPECIFIC_VERSION"}.get(leak.get("sonar.leak.period.type"), (leak.get("sonar.leak.period.type") or "?").upper())
-            s["ncd"] = {"type": kind, "value": leak.get("sonar.leak.period")}
+            s["ncd"] = None if found is None else {"type": kind, "value": leak.get("sonar.leak.period")}
             nav = c.get("api/navigation/component", "1.4", component=k) or {}
             s["autoscan"] = nav.get("autoscanEnabled")
-            for a in s["analyses"]:
+            for a in s["analyses"] or []:
                 a["ci"] = a["ci"] or nav.get("ciName")
         else:
             s["ncd"] = c.get("api/new_code_periods/show", "5.4", project=k)
-        if True:
-            tasks = (c.get("api/ce/activity", "1.7,5.3", component=k, ps=20, type="REPORT") or {}).get("tasks") or []
-            s["durations"] = [t["executionTimeMs"] for t in tasks if t.get("executionTimeMs")]
-            if tasks:
-                ctx = ((c.get("api/ce/task", "1.7", id=tasks[0]["id"], additionalFields="scannerContext") or {}).get("task") or {}).get("scannerContext") or ""
-                s["qgWait"] = "sonar.qualitygate.wait=true" in ctx
+        tasks = (c.get("api/ce/activity", "1.7,5.3", component=k, ps=20, type="REPORT") or {}).get("tasks")
+        s["durations"] = None if tasks is None else [t["executionTimeMs"] for t in tasks if t.get("executionTimeMs")]
+        if tasks:
+            ctx = ((c.get("api/ce/task", "1.7", id=tasks[0]["id"], additionalFields="scannerContext") or {}).get("task") or {}).get("scannerContext") or ""
+            s["qgWait"] = "sonar.qualitygate.wait=true" in ctx
         return s
 
     with ThreadPoolExecutor(6) as ex:

@@ -30,7 +30,7 @@ def md(text):
         s = esc(s)
         s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
         s = re.sub(r"`(.+?)`", r"<code>\1</code>", s)
-        return re.sub(r"\[(.+?)\]\((https?://[^)\s]+)\)", r'<a href="\2" target="_blank" rel="noopener">\1</a>', s)
+        return re.sub(r"\[([^\[\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2" target="_blank" rel="noopener">\1</a>', s)
     out, para, items = [], [], []
 
     def flush():
@@ -56,6 +56,23 @@ def md(text):
     return "".join(out)
 
 
+SPELLINGS = {"yes": "Yes", "no": "No", "partial": "Partial", "n/a": "N/A", "na": "N/A"}
+
+
+def manual_answer(ref, value):
+    """Normalise an answers.toml value. None means the question was left blank."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, str):
+        if not value.strip():
+            return None
+        if value.strip().lower() in SPELLINGS:
+            return SPELLINGS[value.strip().lower()]
+    raise ValueError(f'[{ref}]: answer {value!r} is not one of "Yes", "Partial", "No" or "N/A"')
+
+
 def build_rows(auto, manual, advice):
     rows = []
     for ref, domain, sub, question, flags in QUESTIONS:
@@ -64,10 +81,12 @@ def build_rows(auto, manual, advice):
         if answer and "H" in flags.split():
             source = "heuristic"
         man = manual.get(ref) or {}
-        notes = (man.get("notes") or "").strip()
-        if (man.get("answer") or "").strip():
-            answer, source = man["answer"].strip(), "manual"
-            answer = {"yes": "Yes", "no": "No", "partial": "Partial", "n/a": "N/A", "na": "N/A"}.get(answer.lower(), answer)
+        if not isinstance(man, dict):
+            raise ValueError(f'[{ref}]: expected a block with answer = "...", got {man!r}')
+        notes = str(man.get("notes") or "").strip()
+        given = manual_answer(ref, man.get("answer"))
+        if given:
+            answer, source = given, "manual"
         reverse = "R" in flags.split()
         score = None
         if answer in VALUE:
@@ -146,7 +165,7 @@ def pill(r):
     cls = {"N/A": "NA", None: "Pending"}.get(a, a)
     if r["reverse"] and a in ("Yes", "No"):
         cls += " good" if a == "No" else " bad"
-    return f'<span class="pill {cls}">{esc(a or "Pending")}</span>'
+    return f'<span class="pill {esc(cls)}">{esc(a or "Pending")}</span>'
 
 
 def render(rows, summary, basics, usage, customer):

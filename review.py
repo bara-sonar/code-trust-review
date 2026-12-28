@@ -37,7 +37,7 @@ def write_answers_template(path, auto):
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", help="SonarQube base URL (Server) or https://sonarcloud.io / https://sonarqube.us (Cloud)")
     ap.add_argument("--org", help="SonarQube Cloud organisation key (makes this a Cloud review)")
@@ -50,11 +50,13 @@ def main():
     ap.add_argument("--repos", type=int, help="number of repositories in their DevOps platform (scores 1.3)")
     ap.add_argument("--advice", default=str(HERE / "advice.md"), help="advice text file (default: advice.md)")
     ap.add_argument("--offline", action="store_true", help="skip collection and reuse data.json from the output folder")
-    ap.add_argument("--insecure", action="store_true", help="do not verify TLS certificates (self-signed servers)")
-    a = ap.parse_args()
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    ap.add_argument("--ca-file", help="extra CA or self-signed server certificate to trust (PEM)")
+    a = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    out = Path(a.out or HERE / "out" / re.sub(r"[^\w.-]+", "_", a.customer))
+    folder = re.sub(r"[^\w.-]+", "_", a.customer).strip(" .") or "customer"  # never ".." or "."
+    out = Path(a.out or HERE / "out" / folder)
     out.mkdir(parents=True, exist_ok=True)
     data_file = out / "data.json"
 
@@ -68,7 +70,12 @@ def main():
             token = Path(a.token_file).read_text(encoding="utf-8-sig").strip()
         if not a.url or not token:
             sys.exit("Need --url and a token (--token or SONAR_TOKEN).")
-        client = Client(a.url, token, org=a.org, insecure=a.insecure)
+        try:
+            client = Client(a.url, token, org=a.org, ca_file=a.ca_file)
+        except ValueError as e:
+            sys.exit(str(e))
+        except OSError as e:  # missing or malformed certificate file
+            sys.exit(f"Could not load --ca-file {a.ca_file}: {e}")
         if client.get("api/authentication/validate") != {"valid": True}:
             sys.exit(f"Could not authenticate against {a.url}: check the URL and token.")
         data = collect(client, a.sample, log=lambda m: print("  " + m, flush=True))
@@ -78,9 +85,12 @@ def main():
     answers_file = out / "answers.toml"
     if not answers_file.exists():
         write_answers_template(answers_file, auto)
-    manual = tomllib.loads(answers_file.read_text(encoding="utf-8"))
-
-    rows = build_rows(auto, manual, load_advice(a.advice))
+    advice = load_advice(a.advice)
+    try:
+        manual = tomllib.loads(answers_file.read_text(encoding="utf-8-sig"))
+        rows = build_rows(auto, manual, advice)
+    except ValueError as e:  # includes TOML syntax errors
+        sys.exit(f"{answers_file}: {e}")
     summary = summarise(rows)
     (out / "report.html").write_text(render(rows, summary, basics(data), data.get("api_usage", []), a.customer), encoding="utf-8")
     with open(out / "answers.csv", "w", newline="", encoding="utf-8") as f:
