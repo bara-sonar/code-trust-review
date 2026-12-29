@@ -3422,11 +3422,12 @@ function start() {
     picker.value = "";
   }
 
-  picker.onchange = () => load(picker.files?.[0]);
+  // load() reports its own errors on the page, so nothing waits on it.
+  picker.onchange = () => void load(picker.files?.[0]);
   document.addEventListener("dragover", (e) => e.preventDefault());
   document.addEventListener("drop", (e) => {
     e.preventDefault();
-    load(e.dataTransfer?.files[0]);
+    void load(e.dataTransfer?.files[0]);
   });
 }
 
