@@ -722,9 +722,11 @@ const INSTANCE         = [
     params: { qprofile: "{item}", activation: "true", repositories: "{repositories}", ps: "1", facets: "repositories" },
     each: { from: ["profiles"], pick: "key" } },
   // Token names are not kept: only whether one was made by SonarQube for IDE.
+  // keep and namedLike patterns are matched against the raw JSON, not parsed values: a string can hold \" and
+  // \uXXXX (SonarQube writes = < > & ' that way).
   { id: "user-tokens", path: "api/user_tokens/search", refs: "1.10", only: "server", params: { login: "{item}" },
     each: { from: ["users-v2", "users-v1"], pick: "login", limit: 1000 },
-    keep: { match: '"name" *: *"[^"]*(sonar ?lint|for ide|connected)', yes: '{"userTokens":[{"name":"SonarQube for IDE"}]}', no: '{"userTokens":[]}' } },
+    keep: { match: '"name" *: *"([^"\\\\]|\\\\.)*(sonar ?lint|for ide|connected)', yes: '{"userTokens":[{"name":"SonarQube for IDE"}]}', no: '{"userTokens":[]}' } },
 
   // Portfolios and applications
   { id: "views", path: "api/components/search", refs: "6.1,6.2", only: "server", params: { qualifiers: "VW,APP" }, page: classic("components") },
@@ -4699,12 +4701,10 @@ async function main(argv          , io    )                  {
   }
 }
 
-/** Where out/ goes: the clone the tool runs from; the current folder when it was installed by npm or npx, or compiled
- *  to an executable (whose own files live in a temporary folder). */
+/** Where out/ goes: the clone the tool runs from; the current folder when it was installed by npm or npx. */
 function outputRoot(script        )         {
-  const compiled = (globalThis                                                  ).Deno?.build.standalone;
   const path = fileURLToPath(script);
-  return compiled || path.includes(`${sep}node_modules${sep}`) ? process.cwd() : dirname(dirname(path));
+  return path.includes(`${sep}node_modules${sep}`) ? process.cwd() : dirname(dirname(path));
 }
 
 async function run(script        ) {

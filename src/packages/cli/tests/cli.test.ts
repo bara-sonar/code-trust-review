@@ -1,7 +1,7 @@
 // The built file, run as a person or a CI job runs it.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
@@ -150,14 +150,6 @@ test("an old Node gets one plain sentence", () => {
   const r = run(["--help"], script, ["--import", preload]);
   assert.equal(r.status, 1);
   assert.equal(r.stderr.trim(), "This tool needs Node 20 or newer; you have 18.19.0. Install Node 20+ from nodejs.org, then run: npx github:bara-sonar/code-trust-review");
-});
-
-test("a compiled executable keeps out/ in the current folder", () => {
-  const preload = join(tmp, "compiled.mjs");
-  writeFileSync(preload, "globalThis.Deno = { build: { standalone: true } };");
-  const r = spawnSync(process.execPath, ["--import", preload, script, "--customer", "Acme", "--offline"], { cwd: tmp, encoding: "utf8" });
-  assert.equal(r.status, 1);
-  assert.ok(r.stderr.includes(join(realpathSync(tmp), "out", "Acme", "data.json")), r.stderr);
 });
 
 test("no arguments starts the UI and Ctrl+C stops it without a traceback", async () => {

@@ -11,4 +11,3 @@ htmlcov/
 .venv/
 node_modules/
 coverage/
-dist-exe/

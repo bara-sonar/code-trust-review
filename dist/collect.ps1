@@ -299,7 +299,7 @@ function Invoke-Collect {
   Step @{ id = 'profile-rules'; path = 'api/rules/search'; query = 'qprofile={item}&activation=true&f=name'; page = 'classic:rules:500:10000'; from = 'profiles'; pick = 'key'; scoped = 1 }
   Step @{ id = 'plugin-updates'; only = 'server'; path = 'api/plugins/updates' }
   Step @{ id = 'plugin-rules'; only = 'server'; path = 'api/rules/search'; query = 'qprofile={item}&activation=true&repositories={repositories}&ps=1&facets=repositories'; from = 'profiles'; pick = 'key'; scoped = 1 }
-  Step @{ id = 'user-tokens'; only = 'server'; path = 'api/user_tokens/search'; query = 'login={item}'; from = 'users-v2 users-v1'; pick = 'login'; limit = 1000; match = '"name" *: *"[^"]*(sonar ?lint|for ide|connected)'; yes = '{"userTokens":[{"name":"SonarQube for IDE"}]}'; no = '{"userTokens":[]}' }
+  Step @{ id = 'user-tokens'; only = 'server'; path = 'api/user_tokens/search'; query = 'login={item}'; from = 'users-v2 users-v1'; pick = 'login'; limit = 1000; match = '"name" *: *"([^"\\]|\\.)*(sonar ?lint|for ide|connected)'; yes = '{"userTokens":[{"name":"SonarQube for IDE"}]}'; no = '{"userTokens":[]}' }
   Step @{ id = 'views'; only = 'server'; path = 'api/components/search'; query = 'qualifiers=VW%2CAPP'; page = 'classic:components:500:20000'; scoped = 1 }
   Step @{ id = 'view'; only = 'server'; path = 'api/views/show'; query = 'key={item}'; from = 'views'; pick = 'key' }
   Step @{ id = 'view-refreshed'; only = 'server'; path = 'api/components/show'; query = 'component={item}'; from = 'views'; pick = 'key'; limit = 25 }

@@ -22,6 +22,6 @@
     "check": "npm run typecheck && npm run lint:boundaries && npm test",
     "parity": "node scripts/parity.mjs",
     "coverage": "node scripts/coverage.mjs",
-    "build:exe": "node scripts/build-exe.mjs"
+    "parity:collectors": "node --test src/packages/collectors/tests/collectors.test.ts"
   }
 }

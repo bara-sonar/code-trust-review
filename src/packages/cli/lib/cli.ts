@@ -169,12 +169,10 @@ export async function main(argv: string[], io: Io): Promise<number> {
   }
 }
 
-/** Where out/ goes: the clone the tool runs from; the current folder when it was installed by npm or npx, or compiled
- *  to an executable (whose own files live in a temporary folder). */
+/** Where out/ goes: the clone the tool runs from; the current folder when it was installed by npm or npx. */
 function outputRoot(script: string): string {
-  const compiled = (globalThis as { Deno?: { build: { standalone?: boolean } } }).Deno?.build.standalone;
   const path = fileURLToPath(script);
-  return compiled || path.includes(`${sep}node_modules${sep}`) ? process.cwd() : dirname(dirname(path));
+  return path.includes(`${sep}node_modules${sep}`) ? process.cwd() : dirname(dirname(path));
 }
 
 export async function run(script: string) {

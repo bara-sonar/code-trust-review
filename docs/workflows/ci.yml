@@ -1,11 +1,16 @@
-# Draft of .github/workflows/ci.yml: copy it there after changing it here.
+# Source of .github/workflows/ci.yml: change it here, then copy it there.
+#   cp docs/workflows/ci.yml .github/workflows/ci.yml
 #
 # What it does
-#   every push / PR : typecheck + boundaries + TS tests (with coverage), Python tests (with coverage),
-#                     SonarQube Cloud scan with the Quality Gate enforced, then the Linux x64 executable is
-#                     built and smoke-tested (nothing is uploaded, so no artifact storage is used)
-#   tag v*          : the same checks, then all five executables are built and attached, with SHA256SUMS,
-#                     to a GitHub Release (the release is the only place binaries are kept)
+#   every push / PR : ubuntu  typecheck, boundaries, tests with coverage (bash and pwsh collector parity included),
+#                             "generated files are up to date", Python reference tests, SonarQube Cloud scan with the
+#                             Quality Gate enforced
+#                     macos   collector parity under the stock /bin/bash (3.2)
+#                     windows collector parity under Windows PowerShell 5.1
+#   tag v*          : the same, then a GitHub Release with collect.sh, collect.ps1, code-trust-review.html and
+#                     SHA256SUMS. Nothing is uploaded as a workflow artifact.
+#
+# COLLECTOR_SHELLS names the shells a job must test: a missing one fails instead of being skipped.
 #
 # SonarQube Cloud authentication is secretless (OIDC): no SONAR_TOKEN secret is stored.
 #   Requirements: the repository is bound to the bara-sonar_code-trust-review project (sonarqube.us),
@@ -42,11 +47,21 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: TypeScript checks (typecheck, boundaries, tests, dist up to date)
-        run: npm run check
+      - name: Typecheck
+        run: npm run typecheck
 
-      - name: TypeScript coverage
+      - name: Package boundaries
+        run: npm run lint:boundaries
+
+      - name: Tests with coverage, including bash and pwsh collector parity
+        env:
+          COLLECTOR_SHELLS: bash,pwsh
         run: npm run coverage # writes coverage/lcov.info
+
+      - name: Generated files are up to date
+        run: |
+          npm run bundle
+          git diff --exit-code dist
 
       - name: Python tests with coverage (reference implementation)
         run: |
@@ -71,39 +86,52 @@ jobs:
             -Dsonar.qualitygate.wait=true
             -Dsonar.sources=src,assess,review.py,scripts
             -Dsonar.tests=src,tests
-            -Dsonar.test.inclusions=src/**/tests/**,tests/**
-            -Dsonar.exclusions=src/**/tests/**,dist/**,dist-exe/**,out/**,coverage/**
+            -Dsonar.test.inclusions=src/**/tests/**,src/packages/testkit/**,tests/**
+            -Dsonar.exclusions=src/**/tests/**,src/packages/testkit/**,dist/**,out/**,coverage/**
             -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
             -Dsonar.python.coverage.reportPaths=coverage.xml
             -Dsonar.python.version=3.13
 
-  executables:
-    needs: test-and-scan
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write # only used on tags, to create the release
+  parity-macos:
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+      - name: Collector parity under /bin/bash
+        env:
+          COLLECTOR_SHELLS: bash
+        run: |
+          /bin/bash --version
+          npm run parity:collectors
+
+  parity-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          deno-version: v2.x
+          node-version: "24"
+      - name: Collector parity under Windows PowerShell 5.1
+        env:
+          COLLECTOR_SHELLS: powershell
+        run: npm run parity:collectors
 
-      - name: Build the Linux x64 executable (pushes and pull requests)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        run: npm run build:exe -- --host
-
-      - name: Build all executables (Linux, macOS, Windows; x64 and arm64)
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: npm run build:exe # writes dist-exe/ and dist-exe/SHA256SUMS
-
-      - name: Smoke test the Linux x64 binary
-        run: ./dist-exe/code-trust-review-linux-x64 --help
-
+  release:
+    needs: [test-and-scan, parity-macos, parity-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # creates the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checksums
+        run: (cd dist && sha256sum collect.sh collect.ps1 code-trust-review.html) > SHA256SUMS
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist-exe/* --title "Code Trust Review $GITHUB_REF_NAME" --generate-notes --verify-tag
+        run: >
+          gh release create "$GITHUB_REF_NAME"
+          dist/collect.sh dist/collect.ps1 dist/code-trust-review.html SHA256SUMS
+          --title "Code Trust Review $GITHUB_REF_NAME" --generate-notes --verify-tag

@@ -1,0 +1,3 @@
+# Generated collectors must keep LF endings on every platform (a CRLF collect.sh fails in bash).
+*.sh text eol=lf
+*.ps1 text eol=lf

@@ -24,12 +24,16 @@ const newestFirst = (q: Record<string, string>) => {
   return pages("components", dated.sort((a, b) => b.analysisDate.localeCompare(a.analysisDate)), 500)(q);
 };
 
+/** As SonarQube's JSON writer does: = < > & ' inside strings as \uXXXX. The scripts read this raw text, the app the
+ *  parsed values. */
+const gson = (body: unknown) => ok(JSON.stringify(body).replace(/[=<>&']/g, (c) => "\\u00" + c.charCodeAt(0).toString(16).padStart(2, "0")));
+
 function shared(): Record<string, Route> {
   return {
     "api/authentication/validate": ok({ valid: true }),
     "api/projects/search": pages("components", PROJECTS, 25),
     "api/components/search_projects": newestFirst,
-    "api/qualitygates/list": ok({ qualitygates: [{ name: "Sonar way", isDefault: true, isBuiltIn: true },
+    "api/qualitygates/list": gson({ qualitygates: [{ name: "Sonar way", isDefault: true, isBuiltIn: true },
       { name: AWKWARD, isDefault: false, isBuiltIn: false }] }),
     "api/permissions/groups": (q) => pages("groups", [{ name: "admins", permissions: ["admin"] }, { name: "b", permissions: [] },
       { name: "c", permissions: ["scan"] }], 2)(q),
@@ -51,13 +55,11 @@ export function richServerRoutes(): Record<string, Route> {
       ? ok({ rules: [], total: 3, facets: [{ property: "repositories", values: [{ val: "extra", count: 5 }, { val: "java", count: 9 }] }] })
       : pages("rules", [1, 2, 3].map((i) => ({ key: `java:S${q.qprofile}${i}` })), 2)(q)),
     "api/v2/users-management/users": pages("users", users, 3),
-    "api/user_tokens/search": (q) => ok({ login: q.login,
-      userTokens: [{ name: q.login < "dev.3" ? "SonarQube for IDE - laptop" : "ci pipeline", createdAt: "x" }] }),
+    "api/user_tokens/search": (q) => gson({ login: q.login,
+      userTokens: [{ name: q.login < "dev.3" ? `Ann's "old" <laptop> = SonarQube for IDE` : "ci pipeline", createdAt: "x" }] }),
     "api/components/search": pages("components", [{ key: "pf", qualifier: "VW" }, { key: "app", qualifier: "APP" }], 1),
     "api/ce/activity": ok({ tasks: [{ id: "feature", executionTimeMs: 1, branch: "x", branchType: "BRANCH" }, { id: "t1", executionTimeMs: 4200 }] }),
-    // SonarQube's JSON escapes "=" as \u003d: the scripts read the raw text, the app the parsed value.
-    "api/ce/task": (q) => ok(JSON.stringify({ task: { id: q.id, scannerContext: `SECRET_ENV=abc\nsonar.qualitygate.wait=${q.id === "t1"}` } })
-      .replaceAll("=", "\\u003d")),
+    "api/ce/task": (q) => gson({ task: { id: q.id, scannerContext: `SECRET_ENV=abc\nsonar.qualitygate.wait=${q.id === "t1"}` } }),
     "api/notifications/list": [301, "", { Location: "/api/notifications/moved" }],
     "api/notifications/moved": ok({ notifications: [{ type: "NewAlerts" }] }),
     "api/system/upgrades": [500, "<html>\n\tbroken \"proxy\" \\ page</html>"],

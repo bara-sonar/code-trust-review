@@ -1,236 +1,209 @@
 # Code Trust Review
 
-Code Trust Review pulls configuration from a SonarQube Server or SonarQube Cloud instance through the Web API,
-answers the review questions the API can answer, and writes a customer-ready dashboard and report with a
-Code Trust Score, a maturity level and an action plan. One command gives a report; what the API cannot see is listed under
-**Still to answer**, and the score is final once all 56 questions are answered.
+Code Trust Review reads the configuration of your SonarQube Server or SonarQube Cloud through its Web API, answers the
+questions of the **Sonar Code Trust Review** that the API can answer, and shows a dashboard with your Code Trust Score,
+maturity level and action plan. What the API cannot see is listed under **Still to answer**; the score is final once all
+56 questions are answered.
 
-The questions, sub-areas, "What a Yes looks like" texts and scoring follow the team's **Sonar Code Trust Review** sheet.
-`assess/sheet.psv` is its Review tab, verbatim: change wording there.
+It takes two steps: run one readable script, then open one HTML file. There is nothing to install.
 
-Needs Python 3.11 or newer. No packages to install.
+## 1. Download
 
-## Download
+From the [latest release](https://github.com/bara-sonar/code-trust-review/releases/latest), get two files into the same
+folder:
 
-Get the file for your computer from the repository's **Releases** page. It is one program: nothing else to install.
+| Your computer | Collector script | Viewer |
+| --- | --- | --- |
+| macOS or Linux | `collect.sh` | `code-trust-review.html` |
+| Windows | `collect.ps1` | `code-trust-review.html` |
 
-| Computer | File |
+The scripts are plain text: read them, or have your security team read them, before you run them. They only send `GET`
+requests to your SonarQube. `SHA256SUMS` in the release lists the checksums
+(`shasum -a 256 -c SHA256SUMS --ignore-missing`, or `Get-FileHash collect.ps1` on Windows).
+
+## 2. Create a token
+
+1. In SonarQube, open **My Account > Security** (`<your address>/account/security`).
+2. Generate a **user token** (on Server, type "User") with a short expiry, and copy it.
+
+The account needs **Administer System** (Server) or **organization admin** (Cloud). With less, the questions that could
+not be read stay under **Still to answer**. Revoke the token when you are done.
+
+## 3. Collect
+
+macOS or Linux (needs `curl`, which both normally have):
+
+```
+bash collect.sh
+```
+
+Windows:
+
+```
+powershell -ExecutionPolicy Bypass -File .\collect.ps1
+```
+
+The script asks for the address and then for the token. Paste the token at the hidden prompt: nothing shows. It writes
+`code-trust-review-data.json` in the current folder. A large instance can take a while, because requests are made one at
+a time.
+
+### Server or Cloud
+
+- **Server**: enter the address, for example `sonarqube.example.com` or `localhost:9000`. Without `http://` or
+  `https://`, https is tried first; only if no connection can be made is http used, with a warning. A certificate that is
+  not trusted never leads to http.
+- **Cloud**: leave the address empty, then enter the region (`eu` for sonarcloud.io, `us` for sonarqube.us) and your
+  organization key.
+
+### Unattended
+
+Set the values as environment variables and nothing is asked:
+
+| Variable | Meaning |
 | --- | --- |
-| Windows | `code-trust-review-windows-x64.exe` |
-| macOS, Apple silicon / Intel | `code-trust-review-macos-arm64` / `code-trust-review-macos-x64` |
-| Linux, x64 / arm64 | `code-trust-review-linux-x64` / `code-trust-review-linux-arm64` |
+| `SONAR_TOKEN` | the token |
+| `SONAR_URL` | Server address |
+| `SONAR_ORG`, `SONAR_REGION` | Cloud organization key, and `eu` (default) or `us` |
+| `SONAR_SAMPLE` | how many of the most recently analyzed projects are examined one by one (default 30) |
+| `SONAR_CA_FILE` | `collect.sh` only, see below |
 
-Run it from a terminal, in the folder where you want `out/` to be created. A page opens in your browser.
+### Proxy and certificates
 
-- **macOS**: the programs are not signed, so clear the quarantine flag once, then run it:
-  `xattr -d com.apple.quarantine code-trust-review-macos-arm64 && chmod +x code-trust-review-macos-arm64 && ./code-trust-review-macos-arm64`
-- **Windows**: SmartScreen may say "Windows protected your PC". Choose **More info**, then **Run anyway**.
-- **Linux**: `chmod +x code-trust-review-linux-x64 && ./code-trust-review-linux-x64`
+- **Proxy**: set `HTTPS_PROXY` (and `HTTP_PROXY` for a plain http server); `NO_PROXY` lists hosts to reach directly.
+  `collect.sh` passes them to curl, which reads the plain http one only in lower case (`http_proxy`). Without them,
+  `collect.ps1` uses what Windows uses.
+- **Private or self-signed certificate, `collect.sh`**: `SONAR_CA_FILE=/path/to/ca.pem bash collect.sh`. The file is
+  used instead of curl's own certificates, so it must hold what signed your server's certificate.
+- **Private or self-signed certificate, `collect.ps1`**: a file cannot be passed. Import the certificate authority into
+  the Windows store: `certutil -user -addstore Root your-ca.pem`.
 
-`SHA256SUMS` in the same release lists the checksums.
+Certificate checks cannot be switched off.
 
-With Node 20 or newer you can also run it without downloading a program:
+## 4. Open the dashboard
+
+Open `code-trust-review.html` in a browser and drop `code-trust-review-data.json` onto it. You can first enter a company
+name, your number of developers (scores 1.2) and the number of repositories in your DevOps platform (scores 1.3): the
+API cannot see the last two.
+
+The file is read and scored in your browser. The page has no network access.
+
+In the dashboard you can:
+
+- answer the **Still to answer** questions, or correct an automatic answer; the score updates as you go and the answers
+  are kept in that browser;
+- **Download answers**, and **Load answers** on another computer (the developer and repository numbers are typed again
+  when the file is opened);
+- filter and sort the tables, export CSV and JSON, and print or save as PDF.
+
+## What the data file contains
+
+Treat `code-trust-review-data.json` as **confidential**. It holds the answers your SonarQube gave:
+
+- configuration: settings, permissions, permission templates, quality gates and profiles, webhooks, DevOps integration,
+  license and system information, plugins;
+- names: project names and keys, group names, and user accounts (login, name, email address, last connection);
+- activity: recent analyses and background tasks of projects.
+
+It **never holds your token**: the token is kept in memory, sent only to your SonarQube, and never written to a file,
+to the output or to a process's arguments. It holds no source code and no issues. Token names are not kept (only whether
+one was made by SonarQube for IDE), and of the scanner context only whether analysis waits for the Quality Gate.
+
+## Alternative: the app, with Node
+
+With Node 20 or newer you can run the same review as a local app, which collects and shows the dashboard in one go:
 
 ```
 npx github:bara-sonar/code-trust-review
 ```
 
-## TypeScript version (preview)
+It opens a page in your browser, served on `127.0.0.1` only. Run with `--help` for the command line options
+(`--url`, `--org`, `--customer`, `--token-file`, `--ca-file`, `--offline`). Results go to `out/<customer>/`
+(`report.html`, `answers.csv`, `data.json`, `answers.toml`). The viewer also opens the app's `data.json`.
 
-The downloads above are the TypeScript version. From a clone: `node dist/code-trust-review.mjs`. The options, the
-`out/<customer>/` files and `data.json` are the same as below, so either version can re-score the other's data.
-Run through `npx` or as a downloaded program, `out/` is created in the current folder.
+## How answers and scores work
 
-Differences from the Python version:
+Every answer says where it came from: **auto** (read from configuration), **heuristic** (inferred, and the evidence says
+from what), **provided** (entered by you) or **override**. Blank questions are **not part of the score**.
 
-- Answers save as you choose them, and the report updates in place. Questions are put to you as "you"; the exports keep
-  the sheet's own wording (the phrasing is in `assess/sheet-you.psv`).
-- Table columns filter from a ▾ button: search the values, then include or exclude the matches; the view is kept in the address.
-- `report.html` opened from disk can be edited: it rescores in the browser, keeps the answers in that browser, and
-  exports them as `answers.toml` or JSON. The developer and repository numbers can only be changed in the app.
-- Proxies come from `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`; the macOS and Windows system proxy settings are not read.
-- Before Node 22.15, only Node's built-in certificate authorities are trusted, not the computer's: use `--ca-file`.
+- Yes = 1, Partial = 0.5, No = 0; N/A and blank are excluded. Questions 3.5, 3.6, 3.7, 5.1 and 5.8 are reverse-scored.
+- Domain score = points earned / questions applicable: Strong 80% or more, Developing 50% or more, otherwise Weak.
+  Below 60% is a focus area.
+- **Code Trust Score** = the sum of the domain scores, out of the domains with at least one applicable question.
+- Maturity starts at level 2; 1.4 passes to level 3, then 1.7 to level 4, then 1.9 to level 5, in that order.
 
-To work on it: sources are in `src/packages/` (see [src/packages/README.md](src/packages/README.md)). Node 24 or newer
-and Deno (`brew install deno`): `npm run check` (typecheck, boundaries, tests), `npm run bundle` (rewrites `dist/`),
-`npm run coverage`, `npm run build:exe` (the programs, in `dist-exe/`; `-- --host` for this computer only),
-`npm run parity` (compares both versions on the saved reviews in `out/`).
+The team sheet's own total does not invert the reverse-scored questions, so its total can differ; the answers agree.
 
-## Run it
+---
 
-```
-git clone https://github.com/bara-sonar/code-trust-review.git && cd code-trust-review && python3 review.py
-```
+## For maintainers
 
-Needs Python 3.11 or newer (`python3 --version`; the macOS system Python is older, so install one from python.org). The command takes no arguments and asks
-nothing in the terminal: it opens a page in your browser. If the page does not open, use the address it prints (it contains a one-time session key).
-Press Ctrl+C, or use **Finish** on the page, to stop.
-
-The page asks for:
-
-- **Server**: the SonarQube address. **Cloud**: the region (EU `sonarcloud.io`, US `sonarqube.us`) and the organisation key.
-- A **token** (below).
-- Optionally a company name for the report (default: server host name or organisation key) and, for a self-signed server certificate, a certificate file.
-- Optionally, **Additional details** (below).
-
-The address can be a host or `host:port` (`sonarqube.example.com`, `localhost:9000`), with or without a path. Without `http://` or `https://`,
-https is tried first; only if no connection can be made (refused, TLS handshake failure) is http used on the same host, and the page and the
-report say so. An untrusted certificate never falls back to http. An address with a scheme is used as given.
-
-### Additional details
-
-Optional. These help tailor the report: the SonarQube API cannot see them.
-
-- **Number of developers** (scores 1.2) and **number of repositories in your DevOps platform** (scores 1.3).
-- The questions the API can never answer, grouped by domain: 2.8, 7.2, 7.3, 7.4, 7.6 and 8.2 to 8.4, each with what a Yes looks like
-  and an optional note. A Yes / Partial / No / N/A answer is scored and marked "provided". Anything left blank stays under **Still to answer**.
-- **Performance: projects to examine in depth** (default 30). The tool reads every project, and runs a deeper check on the most recently
-  analysed ones (branches, pull requests, gate enforcement, New Code); more takes longer on large instances.
-
-Answers are saved in `answers.toml` (the two numbers in `data.json`), so a later `--offline` rebuild keeps them.
-
-**Check connection** tells you about a wrong address, an untrusted certificate, a rejected token or missing admin rights before you run.
-The report opens in the browser when the run finishes; the files are also saved on this computer and the page shows where.
-
-### Change answers in the report
-
-In the report the app shows you, every **Still to answer** item has an answer control (Yes / Partial / No / N/A, plus a note),
-and every finding has **Correct this answer**. 1.2 and 1.3 also take the number of developers and
-repositories. **Save** stores the answer in `answers.toml`, scores the saved data again without contacting SonarQube, rewrites `report.html`,
-`answers.csv` and the exports, and reloads the page. **Reset to automatic** removes your answer.
-
-To come back later, run `python3 review.py` and choose **Open a previous review**: it lists the folders in `out/` and needs no token.
-The `report.html` file opened from disk is read-only.
-
-### Create the token
-
-1. Sign in to SonarQube and open `<your server URL>/account/security` (Cloud: `https://sonarcloud.io/account/security` or `https://sonarqube.us/account/security`).
-   This is **My Account > Security**.
-2. Generate a **user token** (on Server, pick the type "User"), give it a short expiry, and copy it.
-3. Paste it into the page. The account needs **Administer System** (Server) or **organisation admin** (Cloud).
-
-The token is kept in memory for the run only. It is sent to your SonarQube and nowhere else, and is never saved. Revoke it when you are done.
-The page is served on `127.0.0.1` only and needs the session key, so other computers, users and websites cannot drive it.
-
-## Headless / CI
-
-Any command-line argument skips the browser.
+### Architecture
 
 ```
-# SonarQube Server
-export SONAR_TOKEN=<admin user token>         (PowerShell: $env:SONAR_TOKEN="..."; cmd: set SONAR_TOKEN=...)
-python3 review.py --url sonarqube.customer.com --customer "Acme"       (https first, then http)
-
-# SonarQube Cloud (EU: https://sonarcloud.io, US: https://sonarqube.us)
-python3 review.py --url https://sonarqube.us --org <organisation-key> --customer "Acme"
+src/packages/plan        what to ask SonarQube, as data
+   |-> collect           TypeScript executor: the app, npx and the command line; replays a script's file
+   |-> collectors        generates dist/collect.sh and dist/collect.ps1: hand-written interpreter + the plan
+checks -> scoring -> render -> report    data.json to answers, score and dashboard
+viewer                   dist/code-trust-review.html: collect's replay + report, in the browser
 ```
 
-Optional: `--developers 400` and `--repos 900` compare adoption (1.2) and coverage (1.3) with real headcount and repository counts
-(without them the tool uses the share of active accounts and of projects analysed in the last 30 days);
-`--sample 50` sets how many of the most recently analysed projects are examined in depth (default 30; every project is read either way,
-and more takes longer on large instances); `--ca-file server.pem` trusts a self-signed certificate or private CA
-(certificate verification cannot be switched off); `--token-file`, `--out` and `--advice` are listed by `--help`.
+The executor decides what to call from earlier answers. The scripts cannot, so they collect a bit extra and the executor,
+run again in the viewer over the recorded responses, decides. Package conventions are in
+[src/packages/README.md](src/packages/README.md).
 
-## Output
+`assess/` and `review.py` are the Python implementation, kept as the reference that `npm run parity` compares against.
 
-Output lands in `out/<customer>/`:
+### Setup
 
-| File | What it is |
-|---|---|
-| `report.html` | The dashboard: one self-contained file (no scripts or fonts from the internet). Open it in a browser, or print it to PDF. |
-| `answers.csv` | The columns of the sheet's Review tab, one row per question (see below). |
-| `data.json` | Raw collected data, so you can re-score without calling the customer's server again. |
-| `answers.toml` | An optional override file (see below). Created as a short commented example. |
+Node 24 or newer and Deno (`brew install deno`). No packages to install. Python 3.11 or newer for the reference
+(`requirements-dev.txt` for coverage).
 
-The dashboard itself can also export the findings as CSV (same columns) and the full results as JSON (buttons at the bottom).
+| Command | What it does |
+| --- | --- |
+| `npm run check` | typecheck, package boundaries, tests (including "dist is up to date" and bash/pwsh parity) |
+| `npm run bundle` | rewrites all of `dist/` |
+| `npm run build:collectors` | rewrites the two scripts and the viewer only |
+| `npm run parity:collectors` | the scripts against the executor, on a fake SonarQube |
+| `npm run parity` | TypeScript against Python on the saved reviews in `out/` (not committed) |
+| `npm run coverage` | tests with coverage |
+| `python -m unittest discover -s tests` | the Python tests |
 
-### Pasting into the team sheet
+### Adding or changing a check
 
-The CSV columns are Ref, Domain, Sub-area, Capability question, What a "Yes" looks like, Answer, Score, Evidence / Notes, Priority,
-one row per question in sheet order, so **Answer** and **Evidence / Notes** can be pasted straight into the Review tab. Priority is left blank.
-A note starting with `=`, `+`, `-` or `@` gets a leading `'` so a spreadsheet does not run it as a formula.
+1. Question text: `assess/sheet.psv` (and `assess/sheet-you.psv`, the "you" wording). Advice: `advice.md`.
+2. Rule: `src/packages/checks/lib/review.ts`, and the same in `assess/checks.py` so that `npm run parity` stays green.
+3. If it needs data that is not collected yet: add a step to `src/packages/plan/lib/steps.ts`, read it in
+   `src/packages/collect/lib/collect.ts`, type it in `src/packages/model/data.ts`, and give the fake SonarQube
+   (`src/packages/testkit/`) an answer for it. The interpreters need no change unless the step needs something new.
+4. `npm run bundle`, `npm run check`, `npm run parity`.
 
-**Totals can differ:** the sheet's own Score formula does not invert the five reverse-scored questions (3.5, 3.6, 3.7, 5.1, 5.8), so the
-sheet's total can differ from the tool's for those rows. The answers mean the same in both (No = full marks).
+`keep` and `namedLike` patterns in the plan are matched by the scripts against **raw JSON**, not parsed values: a string
+may hold `\"` and `\uXXXX`, and SonarQube writes `=`, `<`, `>`, `&` and `'` that way.
 
-## What the dashboard shows
+### Generated files
 
-Overview (Code Trust Score, health score, points, questions applicable and unanswered, maturity level), maturity ladder with the exact
-blocker for the next level, domain and sub-area scores, a ranked action plan (maturity blockers first, then weak domains, then the biggest
-gaps), findings by domain (collapsible, filterable), **Still to answer**, tables of scores, projects, gates and profiles, and instance details.
-Every table sorts by clicking a heading and has a filter per column (text contains, a list of values, or numbers such as `>100`, `<30`, `10-50`).
-Printing hides the filter boxes and keeps the rows as filtered; the "N of M rows" line shows when some are hidden.
-When SonarQube is reached over plain http, a **Platform notes** block on the overview says so and links to the TLS setup guide
-(it is not a question and does not change any score). A print stylesheet gives a clean multi-page PDF.
+Everything in `dist/` is generated from `src/`, `advice.md` and the sheet, and committed. Never edit it by hand: the
+next build overwrites it, and the tests and CI fail when it differs from what the sources produce.
 
-## How answers are produced
+### CI and releasing
 
-Answers come from the API. Nothing has to be filled in.
-
-- **auto**: read directly from configuration.
-- **heuristic**: inferred from a signal (thresholds are in `assess/checks.py`); the evidence says what was used.
-- **provided**: entered under Additional details or in the report.
-- **override**: set by hand in the optional `answers.toml`.
-- **Still to answer**: the API holds no honest signal (for example which AI tools a team uses, or who owns security decisions),
-  or the token could not read it. Blank questions are **not part of the score**. Each is shown with the question to raise, what a Yes looks like,
-  what the tool saw, and why it matters (the text comes from `advice.md`).
-
-Scoring, as in the sheet:
-
-- Yes = 1, Partial = 0.5, No = 0; N/A and blank are excluded. Reverse-scored questions (3.5, 3.6, 3.7, 5.1, 5.8) are inverted.
-- Domain and sub-area score = points earned / questions applicable. Strong 80% or more, Developing 50% or more, otherwise Weak;
-  "not scored" when nothing is applicable. Band 1 to 5 in steps of 20%. Focus area below 60%.
-- **Code Trust Score** = the sum of the domain scores, out of the number of domains with at least one applicable question (for example 5.42 / 8).
-  **Health score** = that total divided by the domains in scope.
-- With fewer than three analysed projects the overall rating reads "Provisional".
-
-Maturity: start at level 2, then 1.4 passes to level 3, 1.7 to level 4 and 1.9 to level 5, strictly in that order. The dashboard names the
-check that blocks the next level, the evidence, and what to do. If a gate question cannot be assessed it blocks and says so.
-Change `summarise` in `assess/report.py` to use a different maturity model.
-
-Signals worth knowing about:
-
-- 1.2 adoption: accounts that signed in within 90 days against all accounts (or against `--developers`).
-- 1.3 coverage: share of projects analysed in the last 30 days. The repository count is not in the public API (only an internal DevOps endpoint has it), so `--repos` is the way to compare.
-- 1.8 / 6.3: global and per-project webhooks, plus DevOps binding. 1.10: IDE connection dates where exposed, else user tokens created by SonarQube for IDE (a proxy, labelled as such).
-- 1.11 / 6.4: portfolios and applications and when they were last refreshed, plus webhooks. PDF report subscriptions are not exposed by a documented endpoint.
-- 1.12: external issue imports (rule repositories starting `external_`) and third-party plugins. 2.8 / 2.9: plugin list, update centre status, and whether each plugin's rules are active in a profile in use. Who installed a plugin is not recorded.
-- 3.9: whether several gates are in use with a deliberate split. 7.1 / 7.5: AI CodeFix setting, gates qualified for AI Code Assurance, projects labelled as containing AI code (when the server returns that field), AI profiles. 8.1: the SCA feature flag. Dependency findings are not read: no documented endpoint exposes them.
-
-## Optional overrides
-
-If the team knows better than the data, add a block to `out/<customer>/answers.toml` (the generated file shows the format),
-then rebuild with `python review.py --customer "Acme" --offline`. Blocks written by the app carry `source = "provided"`, and saving from the app rewrites the file, so comments in it are not kept. An override always wins and is marked "override". It can also answer a "Still to answer" question, which then enters the score.
-
-## Tests
+The workflow is kept in [docs/workflows/ci.yml](docs/workflows/ci.yml). After changing it, copy it by hand:
 
 ```
-python -m unittest discover -s tests -v   # run from the repository root
-
-# with coverage (7.10 or newer, only needed for development and CI)
-pip install coverage
-coverage run -m unittest discover -s tests
-coverage report
+cp docs/workflows/ci.yml .github/workflows/ci.yml
 ```
 
-## Changing the advice
+To release, with that workflow in place on `main`:
 
-All advice text is in `advice.md`, one `## <ref>` section per question. Edit it, then rebuild with `--offline`.
-The first docs.sonarsource.com link in a section becomes its Documentation link. For "Still to answer" questions the section is the "why it matters" text.
+```
+git tag v1.0.0 && git push origin v1.0.0
+```
 
-## API usage
+The tag runs every check, then publishes a GitHub Release with `collect.sh`, `collect.ps1`, `code-trust-review.html` and
+`SHA256SUMS`.
 
-`data.json` lists each endpoint called (`api_usage`), whether it is public, and which questions depend on it, for debugging.
-It is not shown in the report.
-On Server the classification comes from the instance's own `api/webservices/list`. On Cloud it comes from the
-documented endpoint list at https://api-docs.sonarsource.com (kept in `assess/client.py`); anything else is "undocumented".
+### API usage
 
-Known gaps that need internal or undocumented endpoints:
-
-- Reading who holds permissions (`api/permissions/users`, `api/permissions/groups`) on both Server and Cloud.
-  Cloud documents `users/roles` on the v2 API but it answers "not available" on plans without roles management.
-- Cloud CI name and automatic-analysis flag (`api/navigation/component`).
-- Cloud DevOps binding and member sync (`api/organizations/search`).
-
-The token needs Administer System (Server) or organisation admin (Cloud) to read permissions, users,
-plugins and settings. With a lesser token those questions move to "Still to answer".
+`data.json` lists each endpoint called (`api_usage`), whether it is public, and which questions depend on it. Known
+needs for internal or undocumented endpoints: who holds permissions, the Cloud CI name and automatic-analysis flag, the
+Cloud DevOps binding, and the newest-projects sort the scripts use (`api/components/search_projects`).
