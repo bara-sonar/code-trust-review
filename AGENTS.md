@@ -11,7 +11,9 @@ Overview and maintainer notes: [README.md](README.md). Code conventions: [src/pa
 - **Parity must stay green**: `npm run check`, `npm run parity:collectors` and `npm run parity`. A collector script must
   give the same `data.json` as the executor; TypeScript must give the same results as the Python reference.
 - **The interpreters** (`collectors/lib/interpreter.sh`, `.ps1`) behave alike: change both. The bash one must run on
-  bash 3.2, the PowerShell one on Windows PowerShell 5.1 (ASCII only).
+  bash 3.2, the PowerShell one on Windows PowerShell 5.1 (ASCII only). CI tests bash on Linux and PowerShell 5.1 on
+  Windows, not macOS's bash 3.2: after changing `interpreter.sh`, run `COLLECTOR_SHELLS=bash npm run parity:collectors`
+  on a Mac.
 - **The token** never goes to a file, output, URL or process argument.
 - **Workflow**: edit `docs/workflows/ci.yml`; a person copies it to `.github/workflows/`.
 - Releases are `collect.sh`, `collect.ps1`, `code-trust-review.html` and `SHA256SUMS`, from a `v*` tag.
