@@ -2,20 +2,13 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
-import { basics, buildTables, facts, platformNotes } from "../../checks/facts.ts";
-import { Review } from "../../checks/review.ts";
 import type { Client } from "../../client/client.ts";
 import { collect, type Hooks } from "../../collect/collect.ts";
 import { strip, truthy } from "../../compat/python.ts";
-import { collectionTime } from "../../compat/time.ts";
-import { PROMPTS, QUESTIONS } from "../../content/sheet.ts";
 import { reviewData, type ReviewData } from "../../model/data.ts";
 import type { Overrides } from "../../model/review.ts";
-import { ADVICE_TEXT, editScript, pageScript } from "../../content/texts.ts";
-import { render } from "../../render/render.ts";
-import { parseAdvice } from "../../scoring/advice.ts";
+import { dashboard } from "../../report/report.ts";
 import { answersCsv } from "../../scoring/csv.ts";
-import { buildRows, summarise } from "../../scoring/score.ts";
 import { answersToml, EXAMPLE, parseToml } from "../../toml/toml.ts";
 
 /** A safe folder name for a customer name: never "..", "." or a path. */
@@ -84,31 +77,9 @@ export type ReportOptions = { advice?: string; developers?: number | null; repos
 /** {page, rows, summary, view} from the saved data and answers.toml; nothing is read from SonarQube.
  *  editable makes the copy the app serves, which saves to answers.toml; otherwise the page rescores itself in the
  *  browser. Throws a RangeError for a bad answers.toml. */
-export function buildReport(data: ReviewData, out: string, customer: string, options: ReportOptions = {}) {
-  const provided = data.provided || {};
-  const developers = options.developers || provided.developers || null;
-  const repos = options.repos || provided.repos || null;
-  const auto = new Review(QUESTIONS, data, developers, repos).run();
-  const { advice, why, titles } = parseAdvice(options.advice ?? ADVICE_TEXT);
-  const manual = loadOverrides(out);
-  let rows;
-  try {
-    rows = buildRows(QUESTIONS, auto, manual, advice, why, titles);
-  } catch (e) {
-    throw new RangeError(`${join(out, "answers.toml")}: ${(e as Error).message}`);
-  }
-  const about = facts(data);
-  const summary = summarise(rows, about.analysed);
-  const collected = collectionTime(data.collectedAt);
-  const view = { rows, summary, basics: basics(data), customer, facts: about, generated: collected.date, notes: platformNotes(data), prompts: PROMPTS };
-  const editable = Boolean(options.editable);
-  const model = { customer, collectedAt: data.collectedAt ?? "", generated: view.generated, questions: QUESTIONS, auto, manual, advice, why,
-    titles, analysed: about.analysed, basics: view.basics, facts: about, notes: view.notes, prompts: PROMPTS };
-  const shown = { ...view, offline: !editable, edit: { overrides: manual, counts: editable, developers, repos } };
-  const page = render({ ...shown, tables: buildTables(data, collected),
-    served: editable ? { folder: basename(out), script: editScript() } : null,
-    offlineScript: editable ? null : { script: pageScript(), model } });
-  return { page, rows, summary, view: shown };
+export function buildReport(data: ReviewData, out: string, customer: string, { editable, ...options }: ReportOptions = {}) {
+  return dashboard(data, { ...options, customer, manual: loadOverrides(out), served: editable ? basename(out) : null,
+    answersFile: join(out, "answers.toml") });
 }
 
 /** Score the data and write report.html and answers.csv. Throws a RangeError for a bad answers.toml. */

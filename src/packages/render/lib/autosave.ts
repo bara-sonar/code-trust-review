@@ -130,4 +130,10 @@ export function autosave(save: (values: Values) => Promise<Saved>) {
     if (form) send(form, Boolean(reset));
   });
   addEventListener("pagehide", () => [...waiting.keys()].forEach((form) => send(form)));
+
+  /** Call after whole sections, forms included, were drawn again. */
+  return () => {
+    filters.refresh();
+    kept.clear();
+  };
 }

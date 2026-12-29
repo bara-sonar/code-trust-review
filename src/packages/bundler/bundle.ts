@@ -1,1 +1,1 @@
-export { aliased, cliBundle, editBundle, pageBundle } from "./lib/bundle.ts";
+export { aliased, cliBundle, editBundle, pageBundle, viewerBundle } from "./lib/bundle.ts";

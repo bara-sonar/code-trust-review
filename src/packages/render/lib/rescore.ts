@@ -4,6 +4,7 @@ import type { Findings, Override, Overrides } from "../../model/review.ts";
 import { truthy } from "../../compat/python.ts";
 import { buildRows, summarise } from "../../scoring/score.ts";
 import type { Prompts, Question } from "../../scoring/sheet.ts";
+import { parseToml } from "../../toml/toml.ts";
 import { sections } from "./page.ts";
 
 export type Model = { customer: string; collectedAt: string; generated: string; questions: Question[]; auto: Findings;
@@ -32,6 +33,25 @@ export function overridesAfter(m: Model, edits: Edits): Overrides {
     else delete out[ref];
   }
   return out;
+}
+
+/** The edits after loading a downloaded answers.toml or answers.json: what the file answers replaces what is here. */
+export function loadedAnswers(m: Model, edits: Edits, text: string): Edits {
+  const unusable = "That file is not a downloaded answers.toml or answers.json.";
+  let loaded: unknown;
+  try {
+    loaded = text.trimStart().startsWith("{") ? JSON.parse(text) : parseToml(text.replace(/^\uFEFF/, ""));
+  } catch {
+    throw new RangeError(unusable);
+  }
+  const refs = new Set<string>(m.questions.map((q) => q[0]));
+  const found = Object.entries(loaded as Record<string, unknown>)
+    .filter(([ref, entry]) => refs.has(ref) && entry !== null && typeof entry === "object" && !Array.isArray(entry));
+  if (!found.length) throw new RangeError(unusable);
+  const next = { ...edits };
+  for (const [ref, entry] of found) next[ref] = { entry: entry as Override, base: baseOf(m, ref) };
+  rescore(m, next); // an unusable answer fails here, before anything is kept
+  return next;
 }
 
 export function rescore(m: Model, edits: Edits) {

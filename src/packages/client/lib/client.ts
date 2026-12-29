@@ -9,6 +9,9 @@ const ORG_PREFIXES = ["api/projects/search", "api/components/search", "api/quali
   "api/webhooks/list", "api/issues/search", "api/navigation/organization", "api/project_tags/", "api/billing/"];
 const REDIRECTS = [301, 302, 303, 307, 308];
 
+/** Whether SonarQube Cloud wants ?organization= on this endpoint. */
+export const orgScoped = (path: string) => ORG_PREFIXES.some((p) => path.startsWith(p));
+
 /** The run was stopped; no further requests are made. */
 export class Cancelled extends Error {
   override name = "Cancelled";
@@ -114,7 +117,7 @@ export class Client {
     if (this.cancelled) throw new Cancelled();
     const query = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined) query.append(k, String(v));
-    if (this.org && ORG_PREFIXES.some((p) => path.startsWith(p)) && !query.has("organization")) query.append("organization", this.org);
+    if (this.org && orgScoped(path) && !query.has("organization")) query.append("organization", this.org);
     let full = path.startsWith("@") ? `${this.apiUrl}/${path.slice(1)}` : `${this.url}/${path}`;
     if (query.size) full += `?${query}`;
     try {

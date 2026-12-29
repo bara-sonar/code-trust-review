@@ -284,7 +284,8 @@ const NAV = [["overview", "Overview"], ["maturity", "Maturity"], ["domains", "Do
 export function render(p: Page): string {
   const part = sections(p);
   const nav = NAV.map(([i, t]) => `<a href='#${i}'>${t}</a>`).join("") + "<span class='flash' role='status' data-flash hidden></span>";
-  const exports = p.offline ? "<button id='dl-toml'>Download answers (answers.toml)</button><button id='dl-answers'>Download answers (JSON)</button>" : "";
+  const exports = p.offline ? "<button id='dl-toml'>Download answers (answers.toml)</button><button id='dl-answers'>Download answers (JSON)</button>" +
+    "<button id='ld-answers'>Load answers</button><input type='file' id='ld-file' accept='.toml,.json' hidden><span role='status' id='ld-status'></span>" : "";
   return "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>" +
     `<title>Code Trust Review – ${esc(p.customer)}</title><style>${CSS}</style></head><body><main>` +
     header(p) + part.overview + `<nav class='noprint'>${nav}</nav>` + part.maturity + part.domains + part.plan + part.findings + part.discuss +

@@ -6,29 +6,16 @@ import * as https from "node:https";
 import type * as net from "node:net";
 import * as tls from "node:tls";
 
+import { CaFileError, TransportError } from "./errors.ts";
+
+export { CaFileError, TransportError } from "./errors.ts";
+
 export type Headers = { location?: string; [name: string]: string | string[] | undefined };
 export type Response = { status: number; headers: Headers; body: string };
 export type RequestOptions = { headers: Record<string, string>; timeout: number; ca?: string[] };
 export type Transport = (url: string, options: RequestOptions) => Promise<Response>;
 
-/** connect: no connection (refused, unknown host, timed out connecting); tls: the handshake failed; cert: not trusted;
- *  timeout and read: after the connection was made. */
-export class TransportError extends Error {
-  kind: "connect" | "tls" | "cert" | "timeout" | "read";
-
-  constructor(kind: TransportError["kind"], message: string) {
-    super(message);
-    this.kind = kind;
-    this.name = kind === "timeout" ? "TimeoutError" : kind === "read" ? "OSError" : "URLError";
-  }
-}
-
 const CERT = /CERT|SELF_SIGNED|UNABLE_TO_(VERIFY|GET)|HOSTNAME_MISMATCH|INVALID_CA|INVALID_PURPOSE|PATH_LENGTH/;
-
-/** The CA file the person named cannot be used. */
-export class CaFileError extends Error {
-  override name = "CaFileError";
-}
 
 /** The certificates of a PEM file. */
 function certificates(file: string): string[] {

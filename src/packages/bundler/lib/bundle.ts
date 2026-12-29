@@ -98,19 +98,31 @@ export const editBundle = () => browserScript("packages/render/served.ts");
 
 const EMBEDDED = "packages/content/lib/embedded.ts";
 
-/** dist/code-trust-review.mjs */
-export function cliBundle(): string {
-  const text = (name: string) => readFileSync(resolve(SRC, "..", name), "utf8").replaceAll("\r\n", "\n");
-  const embedded = [
+const text = (name: string) => readFileSync(resolve(SRC, "..", name), "utf8").replaceAll("\r\n", "\n");
+
+/** content/lib/embedded.ts as constants, so that a built file needs no file lookups. */
+function embeddedTexts(edit: string): string {
+  return [
     `export const SHEET_TEXT = ${JSON.stringify(text("assess/sheet.psv"))};`,
     `export const SHEET_YOU_TEXT = ${JSON.stringify(text("assess/sheet-you.psv"))};`,
     `export const ADVICE_TEXT = ${JSON.stringify(text("advice.md"))};`,
     `const PAGE = ${JSON.stringify(pageBundle())};`,
     "export const pageScript = () => PAGE;",
-    `const EDIT = ${JSON.stringify(editBundle())};`,
+    `const EDIT = ${JSON.stringify(edit)};`,
     "export const editScript = () => EDIT;",
   ].join("\n");
-  const { imports, body, main } = link("bin.ts", { allowNode: true, replace: { [EMBEDDED]: embedded } });
+}
+
+/** The script of dist/code-trust-review.html: the executor's replay, the checks and the dashboard, for the browser. */
+export function viewerBundle(): string {
+  const replace = { [EMBEDDED]: embeddedTexts(""),
+    "packages/client/lib/transport.ts": readFileSync(resolve(SRC, "packages/client/lib/browser-transport.ts"), "utf8").replaceAll("\r\n", "\n") };
+  return `(() => {\n"use strict";\n${link("packages/viewer/page.ts", { allowNode: false, replace }).body}})();\n`.replace(/<\/(script)/gi, "<\\/$1");
+}
+
+/** dist/code-trust-review.mjs */
+export function cliBundle(): string {
+  const { imports, body, main } = link("bin.ts", { allowNode: true, replace: { [EMBEDDED]: embeddedTexts(editBundle()) } });
   return `#!/usr/bin/env node
 // Code Trust Review. Generated from src/ by "npm run bundle": do not edit.
 ${imports}

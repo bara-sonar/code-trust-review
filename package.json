@@ -15,6 +15,7 @@
   ],
   "scripts": {
     "bundle": "node scripts/build.mjs",
+    "build:collectors": "node scripts/build.mjs --collectors",
     "typecheck": "node scripts/typecheck.mjs",
     "lint:boundaries": "node scripts/boundaries.mjs",
     "test": "node --test \"src/packages/*/tests/*.test.ts\"",

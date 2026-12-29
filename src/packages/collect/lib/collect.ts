@@ -1,22 +1,17 @@
 // Pull everything the review needs from a SonarQube Server or Cloud instance into one object.
 // The object is data.json: every key is present, null meaning "could not be read".
-import type { Client, Item, Params } from "../../client/client.ts";
+import type { Client, Item } from "../../client/client.ts";
 import { compare, get, or, truthy } from "../../compat/python.ts";
 import { collectionTime, daysAgo, type Time } from "../../compat/time.ts";
 import type { Gate, Measures, Plugin, Profile, ReviewData, Sample, Task, User, View } from "../../model/data.ts";
+import { SAMPLE, step } from "../../plan/plan.ts";
 
 type Setting = { key: string; value?: unknown; values?: unknown; fieldValues?: unknown; inherited?: boolean };
 type Facets<T> = { facets?: { property: string; values?: T[] }[] };
 type Measure = { metric: string; value?: string; period?: { value?: string }; periods?: { value?: string }[] };
 type Listed = { key: string; permissions?: string[] };
 
-const SETTING_KEYS = ["sonar.forceAuthentication", "sonar.exclusions", "sonar.global.exclusions", "sonar.test.exclusions",
-  "sonar.coverage.exclusions", "sonar.cpd.exclusions", "sonar.inclusions", "sonar.issue.ignore.multicriteria",
-  "sonar.scim.enabled", "provisioning.github.enabled", "provisioning.gitlab.enabled",
-  "sonar.auth.github.enabled", "sonar.auth.gitlab.enabled", "sonar.auth.saml.enabled",
-  "sonar.auth.bitbucket.enabled", "sonar.qualitygate.ignoreSmallChanges", "sonar.ai.suggestions.enabled"];
 const IDE_TOKEN = /sonar\s?lint|for ide|connected/i;
-const PROJECT_SETTING_KEYS = ["sonar.exclusions", "sonar.coverage.exclusions", "sonar.cpd.exclusions", "sonar.inclusions"];
 const LEAK_TYPES: Record<string, string> = { previous_version: "PREVIOUS_VERSION", days: "NUMBER_OF_DAYS", date: "SPECIFIC_DATE", version: "SPECIFIC_VERSION" };
 
 const list = <T>(value: T[] | null | undefined): T[] => (or(value, []) ?? []) as T[];
@@ -57,7 +52,7 @@ function related(pluginKey: string, repoKey: string): boolean {
 
 /** Keys of installed plugins the update centre offers a newer version for (null when unreadable). */
 async function pluginUpdates(c: Client) {
-  const r = await c.get<{ plugins?: { key: string; updates?: unknown[] }[] }>("api/plugins/updates", "2.8");
+  const r = await ask<{ plugins?: { key: string; updates?: unknown[] }[] }>(c, "plugin-updates");
   return r === null ? null : (r.plugins ?? []).filter((p) => truthy(p.updates)).map((p) => p.key);
 }
 
@@ -75,7 +70,7 @@ async function pluginRules(c: Client, plugins: Plugin[] | null | undefined, repo
   const counts = new Map<string, number>();
   let read = false;
   for (const p of profiles.filter((x) => x.isDefault || truthy(x.projectCount)).slice(0, 40)) {
-    const r = await c.get<Facets<{ val: string; count: number }>>("api/rules/search", "2.9", { qprofile: p.key, activation: "true", repositories: wanted.join(","), ps: 1, facets: "repositories" });
+    const r = await ask<Facets<{ val: string; count: number }>>(c, "plugin-rules", { item: p.key, repositories: wanted.join(",") });
     if (r === null) continue;
     read = true;
     for (const f of r.facets ?? []) {
@@ -91,67 +86,88 @@ async function ideTokens(c: Client, users: User[] | null | undefined, now: Time)
     .map((u) => u.login!).slice(0, 150);
   if (!logins.length) return null;
   const tokens = async (login: string) => {
-    const r = await c.get<{ userTokens?: { name?: string }[] }>("api/user_tokens/search", "1.10", { login });
+    const r = await ask<{ userTokens?: { name?: string }[] }>(c, "user-tokens", { item: login });
     return r === null ? null : (r.userTokens ?? []).some((t) => IDE_TOKEN.test(t.name ?? ""));
   };
   const found = (await parallel(6, logins, tokens)).filter((x) => x !== null);
   return found.length ? { checked: found.length, ide: found.filter(Boolean).length } : null;
 }
 
-export type Hooks = { log?: (message: string) => void; progress?: (done: number, total: number) => void };
+export type Hooks = { log?: (message: string) => void; progress?: (done: number, total: number) => void;
+  /** When the responses were recorded earlier: the time they were collected. */
+  collectedAt?: string };
 
 type Project = NonNullable<ReviewData["projects"]>[number];
 type Measured = Map<string, Record<string, string | null>>;
-/** d.get(key) of an endpoint's answer: null when the call failed or the key is absent. */
-type Field = <T>(key: string, path: string, refs: string, params?: Params) => Promise<T | null>;
+/** What the plan's placeholders stand for in one request. */
+type Fill = Record<string, string | null | undefined>;
 
-const fieldOf = (c: Client): Field => async <T>(key: string, path: string, refs: string, params: Params = {}) =>
-  ((await c.get(path, refs, params))?.[key] ?? null) as T | null;
+/** The path and parameters of one step of the plan. */
+function request(id: string, fill: Fill) {
+  const s = step(id);
+  const params = Object.fromEntries(Object.entries(s.params ?? {}).map(([key, value]) =>
+    [key, value.replace(/\{(\w+)\}/g, (_all, name) => fill[name] ?? "")]));
+  return { ...s, params };
+}
+
+/** The answer of one step. */
+function ask<T = Item>(c: Client, id: string, fill: Fill = {}) {
+  const { path, refs, params } = request(id, { org: c.org, ...fill });
+  return c.get<T>(path, refs, params);
+}
+
+/** All pages of one step. null when the first page fails. */
+function pages<T = Item>(c: Client, id: string, fill: Fill = {}) {
+  const { path, refs, params, page } = request(id, { org: c.org, ...fill });
+  const { style, key, ps, cap } = page!;
+  return style === "v2" ? c.pagedV2<T>(path, key, refs, { pageSize: ps, ...params }) : c.paged<T>(path, key, refs, { ps, cap: cap as number, ...params });
+}
+
+/** d.get(key) of a step's answer: null when the call failed or the key is absent. */
+const field = async <T>(c: Client, id: string, key: string, fill: Fill = {}): Promise<T | null> =>
+  ((await ask(c, id, fill))?.[key] ?? null) as T | null;
 
 async function serverInstance(c: Client, d: ReviewData) {
-  const field = fieldOf(c);
-  d.status = await c.get<NonNullable<ReviewData["status"]>>("api/system/status", "1.1");
-  d.upgrades = await c.get<NonNullable<ReviewData["upgrades"]>>("api/system/upgrades", "1.1");
-  d.sysinfo = await c.get<NonNullable<ReviewData["sysinfo"]>>("api/system/info", "1.1,1.5,2.1,2.5");
-  d.plugins = await field("plugins", "api/plugins/installed", "2.7,2.8,2.9,1.12");
-  d.alm = await c.get("api/alm_settings/list_definitions", "1.5");
-  d.bindings = await c.pagedV2("api/v2/dop-translation/project-bindings", "projectBindings", "1.5");
-  d.github_cfg = await field("githubConfigurations", "api/v2/dop-translation/github-configurations", "2.5");
-  d.gitlab_cfg = await field("gitlabConfigurations", "api/v2/dop-translation/gitlab-configurations", "2.5");
-  d.license = await c.get<NonNullable<ReviewData["license"]>>("api/editions/show_license", "license");
-  d.features = await c.get("api/features/list", "8.1");
-  let users = await c.pagedV2<User>("api/v2/users-management/users", "users", "1.2,1.10,2.5");
-  if (!truthy(users)) users = await c.paged<User>("api/users/search", "users", "1.2,1.10,2.5");
+  d.status = await ask<NonNullable<ReviewData["status"]>>(c, "status");
+  d.upgrades = await ask<NonNullable<ReviewData["upgrades"]>>(c, "upgrades");
+  d.sysinfo = await ask<NonNullable<ReviewData["sysinfo"]>>(c, "sysinfo");
+  d.plugins = await field(c, "plugins", "plugins");
+  d.alm = await ask(c, "alm");
+  d.bindings = await pages(c, "bindings");
+  d.github_cfg = await field(c, "github-configurations", "githubConfigurations");
+  d.gitlab_cfg = await field(c, "gitlab-configurations", "gitlabConfigurations");
+  d.license = await ask<NonNullable<ReviewData["license"]>>(c, "license");
+  d.features = await ask(c, "features");
+  let users = await pages<User>(c, "users-v2");
+  if (!truthy(users)) users = await pages<User>(c, "users-v1");
   d.users = users;
 }
 
-/** Documented v2 API first; the DevOps binding is only exposed by the undocumented v1 call. */
 async function cloudInstance(c: Client, d: ReviewData) {
-  d.organization = await c.get<NonNullable<ReviewData["organization"]>>("api/organizations/search", "1.5,2.5", { organizations: c.org, member: "true" });
-  const orgs = await c.get<{ id?: string; uuidV4?: string }[]>("@organizations/organizations", "1.2", { organizationKey: c.org });
+  d.organization = await ask<NonNullable<ReviewData["organization"]>>(c, "organization");
+  const orgs = await ask<{ id?: string; uuidV4?: string }[]>(c, "orgs");
   const found: { id?: string; uuidV4?: string } = or(orgs, [{}])[0];
   const org = { ...found, id: or(found.uuidV4, found.id) ?? null }; // v2 calls take the UUID
   d.org_v2 = truthy(orgs) ? org : null;
   d.users = await cloudUsers(c, org.id);
   if (truthy(org.id)) await cloudRoles(c, d, org.id!);
-  const sca = await c.get<{ enabled?: boolean }>("@sca/feature-enabled", "8.1", { organization: c.org });
+  const sca = await ask<{ enabled?: boolean }>(c, "sca");
   d.features = scaFeatures(sca);
 }
 
-async function cloudUsers(c: Client, organizationIds: string | null) {
-  const users = truthy(organizationIds) ? await c.pagedV2<User>("@users/users", "users", "1.2", { organizationIds }) : null;
+async function cloudUsers(c: Client, orgId: string | null) {
+  const users = truthy(orgId) ? await pages<User>(c, "users-cloud", { orgId }) : null;
   for (const u of list(users)) {
     const last = u.lastConnectionDate;
     u.sonarQubeLastConnectionDate = last ? last.slice(0, 19) + "+0000" : null;
   }
-  return truthy(users) ? users : c.paged<User>("api/organizations/search_members", "users", "1.2");
+  return truthy(users) ? users : pages<User>(c, "members");
 }
 
 /** Documented, but only enabled on some plans; recorded so the report shows whether it worked. */
-async function cloudRoles(c: Client, d: ReviewData, organization: string) {
-  const groups = await c.pagedV2("@users/groups", "groups", "1.9,2.2,2.3", { organizationIds: organization });
-  d.roles_v2 = truthy(groups) ? await c.get("@users/roles", "1.9,2.2,2.3,3.8,5.7", { resourceType: "organization", resourceId: organization,
-    principalType: "group", principalIds: groups!.map((g) => g.id).join(",") }) : null;
+async function cloudRoles(c: Client, d: ReviewData, orgId: string) {
+  const groups = await pages(c, "groups-cloud", { orgId });
+  d.roles_v2 = truthy(groups) ? await ask(c, "roles", { orgId, item: groups!.map((g) => g.id).join(",") }) : null;
 }
 
 function scaFeatures(sca: { enabled?: boolean } | null) {
@@ -160,18 +176,17 @@ function scaFeatures(sca: { enabled?: boolean } | null) {
 }
 
 async function configuration(c: Client, d: ReviewData) {
-  const field = fieldOf(c);
-  const values = await c.get<{ settings?: Setting[] }>("api/settings/values", "2.1,2.5,misc", { keys: SETTING_KEYS.join(",") });
+  const values = await ask<{ settings?: Setting[] }>(c, "settings");
   d.settings = values === null ? null : Object.fromEntries((values.settings ?? []).map((s) => [s.key, settingValue(s)]));
-  d.webhooks = await field("webhooks", "api/webhooks/list", "1.8,1.11,6.3");
-  d.notifications = await field("notifications", "api/notifications/list", "1.8");
-  d.rule_repos = await field("repositories", "api/rules/repositories", "1.12,2.9");
+  d.webhooks = await field(c, "webhooks", "webhooks");
+  d.notifications = await field(c, "notifications", "notifications");
+  d.rule_repos = await field(c, "rule-repositories", "repositories");
   d.external_issues = await externalIssues(c);
 }
 
 /** The external_* rule repositories are built in everywhere; only issues actually imported from them show a tool feeding Sonar. */
 async function externalIssues(c: Client) {
-  const issues = await c.get<Facets<{ val: string; count: number }>>("api/issues/search", "1.12", { ps: 1, facets: "rules" });
+  const issues = await ask<Facets<{ val: string; count: number }>>(c, "external-issues");
   const facet = (issues?.facets ?? []).find((f) => f.property === "rules");
   if (!facet) return null;
   const repoOf = (v: { val: string }) => v.val.split(":")[0];
@@ -180,17 +195,17 @@ async function externalIssues(c: Client) {
 }
 
 async function permissions(c: Client, d: ReviewData) {
-  d.groups = await c.paged("api/user_groups/search", "groups", "1.9,2.3,2.5");
-  d.perm_groups = await c.paged("api/permissions/groups", "groups", "1.9,2.2,2.3,3.8", { ps: 100 });
-  d.perm_users = await c.paged("api/permissions/users", "users", "1.9,2.2,2.3,3.8", { ps: 100 });
-  d.templates = await c.get<NonNullable<ReviewData["templates"]>>("api/permissions/search_templates", "2.4");
+  d.groups = await pages(c, "groups");
+  d.perm_groups = await pages(c, "permission-groups");
+  d.perm_users = await pages(c, "permission-users");
+  d.templates = await ask<NonNullable<ReviewData["templates"]>>(c, "templates");
 }
 
-/** null = could not be listed. A non-admin token falls back to the internal endpoint the Projects page uses. */
+/** null = could not be listed. */
 async function listProjects(c: Client) {
-  const found = await c.paged<Project>("api/projects/search", "components", "1.3,2.6,5.1,5.2");
+  const found = await pages<Project>(c, "projects");
   if (truthy(found)) return found;
-  const fallback = await c.paged<Project>("api/components/search_projects", "components", "1.3,2.6,5.1,5.2", { f: "analysisDate" });
+  const fallback = await pages<Project>(c, "projects-listed");
   return fallback === null ? found : fallback.map((p) => ({ ...p, lastAnalysisDate: p.analysisDate ?? null }));
 }
 
@@ -204,39 +219,39 @@ function addMeasures(measures: Measured, component: string, found: Measure[]) {
 }
 
 async function projectMeasures(c: Client, keys: string[]): Promise<Measured> {
-  const metricKeys = "ncloc,ncloc_language_distribution,alert_status,new_lines";
   const measures: Measured = new Map();
-  if (keys.length <= 300) { // public endpoint, one call per project
-    const answers = await parallel(8, keys, (component) =>
-      c.get<{ component?: { measures?: Measure[] } }>("api/measures/component", "1.13,3.5,5.3,5.4", { component, metricKeys }));
+  const { atMost } = step("measures").each!;
+  if (keys.length <= atMost!) {
+    const answers = await parallel(8, keys, (item) => ask<{ component?: { measures?: Measure[] } }>(c, "measures", { item }));
     keys.forEach((k, i) => addMeasures(measures, k, answers[i]?.component?.measures ?? []));
     return measures;
   }
-  // big instance: internal batch endpoint (100 projects per call)
-  const chunks = Array.from({ length: Math.ceil(keys.length / 100) }, (_, i) => keys.slice(i * 100, i * 100 + 100));
-  const answers = await parallel(8, chunks, (ch) => c.get<{ measures?: (Measure & { component: string })[] }>(
-    "api/measures/search", "1.13,3.5,5.3,5.4", { projectKeys: ch.join(","), metricKeys }));
+  const { join } = step("measures-batch").each!;
+  const chunks = Array.from({ length: Math.ceil(keys.length / join!) }, (_, i) => keys.slice(i * join!, (i + 1) * join!));
+  const answers = await parallel(8, chunks, (ch) =>
+    ask<{ measures?: (Measure & { component: string })[] }>(c, "measures-batch", { item: ch.join(",") }));
   for (const r of answers) for (const m of r?.measures ?? []) addMeasures(measures, m.component, [m]);
   return measures;
 }
 
 async function qualityGates(c: Client) {
-  const gates = await fieldOf(c)<Gate[]>("qualitygates", "api/qualitygates/list", "3.1,3.2,3.6");
+  const gates = await field<Gate[]>(c, "gates", "qualitygates");
   for (const g of list(gates)) await gateDetails(c, g);
   return gates;
 }
 
 async function gateDetails(c: Client, g: Gate) {
-  const shown: Partial<Gate> = (await c.get<Gate>("api/qualitygates/show", "3.2,3.3,3.4", { name: g.name })) ?? {};
+  const fill = { item: g.name };
+  const shown: Partial<Gate> = (await ask<Gate>(c, "gate", fill)) ?? {};
   g.conditions = get(shown, "conditions", get(g, "conditions", []));
   g.caycStatus = get(shown, "caycStatus", get(g, "caycStatus"));
   if (!g.isDefault) {
-    const selected = await c.paged<Listed>("api/qualitygates/search", "results", "3.5,3.7,5.8", { ps: 500, gateName: g.name, selected: "selected" });
+    const selected = await pages<Listed>(c, "gate-projects", fill);
     g.projects = selected === null ? null : selected.map((p) => p.key);
   }
   if (g.isBuiltIn) return;
   for (const [key, what] of [["delegUsers", "users"], ["delegGroups", "groups"]] as const) {
-    const r = await c.get<{ users?: unknown[]; groups?: unknown[] }>(`api/qualitygates/search_${what}`, "3.8", { gateName: g.name, selected: "selected" });
+    const r = await ask<{ users?: unknown[]; groups?: unknown[] }>(c, `gate-${what}`, fill);
     g[key] = r === null ? null : (r[what] ?? []).length;
   }
 }
@@ -259,7 +274,7 @@ function mainLanguages(langLoc: Map<string, number>) {
 }
 
 async function ruleKeys(c: Client, qprofile: string) {
-  const rules = await c.paged<{ key: string }>("api/rules/search", "rules", "4.1", { cap: 10000, qprofile, activation: "true", f: "name" });
+  const rules = await pages<{ key: string }>(c, "profile-rules", { item: qprofile });
   return rules === null ? null : new Set<string>(rules.map((r) => r.key));
 }
 
@@ -306,13 +321,14 @@ async function serverExtras(c: Client, d: ReviewData, profiles: Profile[]) {
 }
 
 async function portfolios(c: Client) {
-  const views = await c.paged<View>("api/components/search", "components", "6.1,6.2", { qualifiers: "VW,APP" });
+  const views = await pages<View>(c, "views");
   if (views === null) return null;
   for (const v of views) {
-    if (v.qualifier === "VW") v.selectionMode = await fieldOf(c)("selectionMode", "api/views/show", "6.2", { key: v.key });
+    if (v.qualifier === "VW") v.selectionMode = await field(c, "view", "selectionMode", { item: v.key });
   }
-  for (const v of views.slice(0, 25)) { // freshness: when the portfolio or application was last refreshed
-    const shown = await c.get<{ component?: { analysisDate?: string } }>("api/components/show", "1.11,6.4", { component: v.key });
+  // freshness: when the portfolio or application was last refreshed
+  for (const v of views.slice(0, step("view-refreshed").each!.limit)) {
+    const shown = await ask<{ component?: { analysisDate?: string } }>(c, "view-refreshed", { item: v.key });
     v.analysisDate = shown?.component?.analysisDate ?? null;
   }
   return views;
@@ -321,34 +337,32 @@ async function portfolios(c: Client) {
 async function serverOnly(c: Client, d: ReviewData) {
   const views = await portfolios(c);
   if (views !== null) d.views = views;
-  d.ncd = await c.get<NonNullable<ReviewData["ncd"]>>("api/new_code_periods/show", "5.4");
-  d.ce = await fieldOf(c)<Task[]>("tasks", "api/ce/activity", "5.3,misc", { ps: 500, status: "SUCCESS,FAILED", type: "REPORT" });
+  d.ncd = await ask<NonNullable<ReviewData["ncd"]>>(c, "new-code");
+  d.ce = await field<Task[]>(c, "activity", "tasks");
 }
 
 async function sampleAnalyses(c: Client, project: string): Promise<Sample["analyses"]> {
-  const analyses = await fieldOf(c)<{ date: string; projectVersion?: string; detectedCI?: string }[]>(
-    "analyses", "api/project_analyses/search", "1.4,5.4,5.6", { project, ps: 100 });
+  const analyses = await field<{ date: string; projectVersion?: string; detectedCI?: string }[]>(c, "analyses", "analyses", { project });
   return analyses === null ? null : analyses.map((a) => ({ date: a.date, version: a.projectVersion ?? null, ci: a.detectedCI ?? null }));
 }
 
-async function sampleSettings(c: Client, component: string) {
-  const own = await c.get<{ settings?: Setting[] }>("api/settings/values", "misc", { component, keys: PROJECT_SETTING_KEYS.join(",") });
+async function sampleSettings(c: Client, project: string) {
+  const own = await ask<{ settings?: Setting[] }>(c, "project-settings", { project });
   return own === null ? null : Object.fromEntries((own.settings ?? []).filter((x) => !x.inherited)
     .map((x) => [x.key, get(x, "values", get(x, "value"))]));
 }
 
 async function samplePermissions(c: Client, s: Sample) {
   for (const [key, what] of [["permUsers", "users"], ["permGroups", "groups"]] as const) {
-    const found = await c.paged<Listed>(`api/permissions/${what}`, what, "5.7", { ps: 100, projectKey: s.key });
+    const found = await pages<Listed>(c, `project-${what}`, { project: s.key });
     s[key] = found === null ? null : found.filter((x) => truthy(x.permissions)).length;
   }
 }
 
-/** SonarQube Cloud keeps the New Code definition in settings, and knows whether a project is analysed automatically. */
 async function cloudNewCode(c: Client, s: Sample) {
-  const found = await c.get<{ settings?: { key: string; value?: string }[] }>("api/settings/values", "5.4", { component: s.key, keys: "sonar.leak.period,sonar.leak.period.type" });
+  const found = await ask<{ settings?: { key: string; value?: string }[] }>(c, "leak-period", { project: s.key });
   s.ncd = leakPeriod(found);
-  const nav: { autoscanEnabled?: boolean; ciName?: string } = (await c.get("api/navigation/component", "1.4", { component: s.key })) ?? {};
+  const nav: { autoscanEnabled?: boolean; ciName?: string } = (await ask(c, "navigation", { project: s.key })) ?? {};
   s.autoscan = nav.autoscanEnabled ?? null;
   for (const a of list(s.analyses)) a.ci = or(a.ci, nav.ciName) ?? null;
 }
@@ -367,36 +381,35 @@ function mainTask(tasks: Task[], branches: Sample["branches"]): Task {
 }
 
 async function sampleTasks(c: Client, s: Sample) {
-  const field = fieldOf(c);
-  const tasks = await field<Task[]>("tasks", "api/ce/activity", "1.7,5.3", { component: s.key, ps: 20, type: "REPORT" });
+  const tasks = await field<Task[]>(c, "tasks", "tasks", { project: s.key });
   s.durations = tasks === null ? null : tasks.filter((t) => truthy(t.executionTimeMs)).map((t) => t.executionTimeMs!);
   if (!tasks?.length) return;
   const task = mainTask(tasks, s.branches);
-  const shown = await field<{ scannerContext?: string }>("task", "api/ce/task", "1.7", { id: task.id, additionalFields: "scannerContext" });
+  const shown = await field<{ scannerContext?: string }>(c, "task", "task", { item: task.id });
   s.qgWait = (shown?.scannerContext ?? "").includes("sonar.qualitygate.wait=true");
 }
 
 async function deepDive(c: Client, cloud: boolean, p: Project): Promise<Sample> {
-  const field = fieldOf(c);
-  const k = p.key;
-  const s: Sample = { key: k, name: get(p, "name", k) as string };
-  s.branches = await field<NonNullable<Sample["branches"]>>("branches", "api/project_branches/list", "5.5", { project: k });
-  s.prs = await field<unknown[]>("pullRequests", "api/project_pull_requests/list", "1.6", { project: k });
-  s.analyses = await sampleAnalyses(c, k);
-  const hooks = await c.get("api/webhooks/list", "1.8,6.3", { project: k });
+  const project = p.key;
+  const s: Sample = { key: project, name: get(p, "name", project) as string };
+  s.branches = await field<NonNullable<Sample["branches"]>>(c, "branches", "branches", { project });
+  s.prs = await field<unknown[]>(c, "pull-requests", "pullRequests", { project });
+  s.analyses = await sampleAnalyses(c, project);
+  const hooks = await ask(c, "project-webhooks", { project });
   s.webhooks = hooks === null ? null : get(hooks, "webhooks", []) as unknown[];
-  s.gateStatus = await field<NonNullable<Sample["gateStatus"]>>("projectStatus", "api/qualitygates/project_status", "3.5", { projectKey: k });
-  s.settings = await sampleSettings(c, k);
+  s.gateStatus = await field<NonNullable<Sample["gateStatus"]>>(c, "gate-status", "projectStatus", { project });
+  s.settings = await sampleSettings(c, project);
   await samplePermissions(c, s);
   if (cloud) await cloudNewCode(c, s);
-  else s.ncd = await c.get<NonNullable<Sample["ncd"]>>("api/new_code_periods/show", "5.4", { project: k });
+  else s.ncd = await ask<NonNullable<Sample["ncd"]>>(c, "project-new-code", { project });
   await sampleTasks(c, s);
   return s;
 }
 
-export async function collect(c: Client, sampleSize = 30, { log = console.log, progress }: Hooks = {}): Promise<ReviewData> {
+/** Run the collection plan and shape the answers into data.json. The client, and so the HTTP adapter, is injected. */
+export async function collect(c: Client, sampleSize = SAMPLE, { log = console.log, progress, collectedAt }: Hooks = {}): Promise<ReviewData> {
   const cloud = Boolean(c.org);
-  const d: ReviewData = { cloud, url: c.url, org: c.org, collectedAt: new Date().toISOString().slice(0, 19) + "+0000" };
+  const d: ReviewData = { cloud, url: c.url, org: c.org, collectedAt: collectedAt ?? new Date().toISOString().slice(0, 19) + "+0000" };
   if (c.url.toLowerCase().startsWith("http://")) d.transport = { scheme: "http", tried_https: c.triedHttps };
   await c.loadCatalog();
 
@@ -417,7 +430,7 @@ export async function collect(c: Client, sampleSize = 30, { log = console.log, p
   d.gates = await qualityGates(c);
 
   log("quality profiles…");
-  d.profiles = await fieldOf(c)<Profile[]>("profiles", "api/qualityprofiles/search", "4.1,4.2,4.3");
+  d.profiles = await field<Profile[]>(c, "profiles", "profiles");
   const profiles = list(d.profiles);
   const langLoc = languageLines(measures);
   d.lang_loc = Object.fromEntries(langLoc);

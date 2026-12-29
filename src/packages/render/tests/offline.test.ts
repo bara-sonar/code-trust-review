@@ -8,7 +8,7 @@ import { QUESTIONS } from "../../content/sheet.ts";
 import { fakePage, load, settle } from "../../testkit/dom.ts";
 import { answersToml, parseToml } from "../../toml/toml.ts";
 import { start as startOffline } from "../offline.ts";
-import { edit, overridesAfter, rescore } from "../rescore.ts";
+import { edit, loadedAnswers, overridesAfter, rescore } from "../rescore.ts";
 
 const model = (over: any = {}) => ({ customer: "Acme", collectedAt: "2025-06-30T12:00:00+0000", generated: "2025-06-30", questions: QUESTIONS,
   auto: { "1.4": ["Yes", ""], "1.7": ["No", "0/3 wait"], "2.1": ["Yes", ""] }, manual: {}, advice: {}, why: {}, titles: {}, analysed: 5,
@@ -89,4 +89,31 @@ test("the bundled script does the same", () => {
   page.byId("model").textContent = JSON.stringify(model());
   runInNewContext(pageBundle(), page.globals);
   assert.ok(page.byId("overview").outerHTML.includes("Maturity level 4"));
+});
+
+test("downloaded answers load again, in either format", () => {
+  const m = model();
+  const answers = overridesAfter(m, edit(m, {}, "7.4", "Partial", 'pilot "soon"'));
+  for (const text of [answersToml(answers), JSON.stringify(answers, null, 1)]) {
+    const edits = loadedAnswers(m, edit(m, {}, "1.7", "Yes", ""), text);
+    assert.deepEqual(overridesAfter(m, edits)["7.4"], { answer: "Partial", notes: 'pilot "soon"', source: "provided" });
+    assert.equal(overridesAfter(m, edits)["1.7"].answer, "Yes", "answers the file does not name stay");
+  }
+});
+
+test("a file that is not downloaded answers, or holds an unusable one, is refused", () => {
+  for (const text of ["hello", "{", "{}", '{"99.1":{"answer":"Yes"}}', '{"7.4":{"answer":"Perhaps"}}']) {
+    assert.throws(() => loadedAnswers(model(), {}, text), RangeError, text);
+  }
+});
+
+test("Load answers rescores the open page and keeps them in the browser", async () => {
+  const kept: string[] = [];
+  const page = await saved(null, (_key, value) => kept.push(value));
+  const picker: any = page.byId("ld-file");
+  picker.files = [{ text: async () => answersToml({ "1.7": { answer: "Yes" } }) }];
+  await picker.onchange();
+  assert.ok(page.byId("overview").outerHTML.includes("Maturity level 4"));
+  assert.equal(page.byId("ld-status").textContent, "Answers loaded.");
+  assert.equal(JSON.parse(kept.at(-1)!)["1.7"].entry.answer, "Yes");
 });
