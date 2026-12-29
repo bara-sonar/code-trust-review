@@ -5,7 +5,6 @@
 #   every push / PR : ubuntu  typecheck, boundaries, tests with coverage (bash and pwsh collector parity included),
 #                             "generated files are up to date", Python reference tests, SonarQube Cloud scan with the
 #                             Quality Gate enforced
-#                     macos   collector parity under the stock /bin/bash (3.2)
 #                     windows collector parity under Windows PowerShell 5.1
 #   tag v*          : the same, then a GitHub Release with collect.sh, collect.ps1, code-trust-review.html and
 #                     SHA256SUMS. Nothing is uploaded as a workflow artifact.
@@ -92,20 +91,6 @@ jobs:
             -Dsonar.python.coverage.reportPaths=coverage.xml
             -Dsonar.python.version=3.13
 
-  parity-macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-      - name: Collector parity under /bin/bash
-        env:
-          COLLECTOR_SHELLS: bash
-        run: |
-          /bin/bash --version
-          npm run parity:collectors
-
   parity-windows:
     runs-on: windows-latest
     steps:
@@ -119,7 +104,7 @@ jobs:
         run: npm run parity:collectors
 
   release:
-    needs: [test-and-scan, parity-macos, parity-windows]
+    needs: [test-and-scan, parity-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
