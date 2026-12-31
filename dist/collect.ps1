@@ -4,16 +4,21 @@
 # Code Trust Review collector.
 #
 # Reads your SonarQube through its Web API (GET only) and writes code-trust-review-data.json in the current folder.
-# Then open code-trust-review.html and drop that file in.
+# Then open https://bara-sonar.github.io/code-trust-review/ (or code-trust-review.html) and drop that file in.
 #
 #   powershell -ExecutionPolicy Bypass -File collect.ps1     (Windows PowerShell 5.1; asks for the address and token)
 #   pwsh -File collect.ps1                                   (PowerShell 7)
+#   ... -File collect.ps1 -Url sonarqube.example.com         SonarQube Server at this address
+#   ... -File collect.ps1 -Org my-org -Region us             SonarQube Cloud; the region is eu (default) or us
+# The token is never a parameter: it is asked at a hidden prompt, or read from SONAR_TOKEN.
 #
 # Unattended: SONAR_URL, SONAR_TOKEN; SONAR_ORG and SONAR_REGION (eu or us) for SonarQube Cloud.
 # Optional: SONAR_SAMPLE (projects examined one by one). HTTPS_PROXY and NO_PROXY are honoured.
 # Certificates: the ones Windows trusts. A CA file cannot be passed here: import it into the certificate store
 # (certutil -user -addstore Root your-ca.pem) or use collect.sh with SONAR_CA_FILE.
 # The token is only held in memory and sent in a header: it is never written to a file or to the output.
+[CmdletBinding()]
+param([string]$Url, [string]$Org, [string]$Region)
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
@@ -313,14 +318,31 @@ function Invoke-Collect {
 
 $script:Token = Get-Setting 'SONAR_TOKEN'
 if ($script:Token) { Remove-Item Env:SONAR_TOKEN }
-$org = Get-Setting 'SONAR_ORG'
-$url = Get-Setting 'SONAR_URL'
-$region = Get-Setting 'SONAR_REGION'
+# The parameters win over the environment. PowerShell names ignore case: $url is -Url, $org is -Org.
+if ($url -and $org) { Stop-Run 'Give -Url or -Org, not both.' }
 if (-not $url -and -not $org) {
-  $url = (Read-Host 'SonarQube Server address (leave empty for SonarQube Cloud)').Trim()
+  $url = Get-Setting 'SONAR_URL'
+  $org = Get-Setting 'SONAR_ORG'
+} elseif ($org -and (Get-Setting 'SONAR_API_URL')) {
+  $url = Get-Setting 'SONAR_URL' # -Org is SonarQube Cloud; with SONAR_API_URL, another Cloud host (the tests)
+}
+if (-not $region) { $region = Get-Setting 'SONAR_REGION' }
+if ($PSBoundParameters.ContainsKey('Region') -and @('eu', 'us') -notcontains $region) { Stop-Run 'The region is eu or us.' }
+
+# One question, answered in the console. Where nobody can answer, say what to set instead.
+function Read-Answer([string]$Prompt, [string]$Instead, [switch]$Hidden) {
+  try {
+    if ($Hidden) { return (New-Object Net.NetworkCredential('', (Read-Host $Prompt -AsSecureString))).Password.Trim() }
+    return ([string](Read-Host $Prompt)).Trim()
+  } catch { Stop-Run "There is no console to ask on. $Instead" }
+}
+
+if (-not $url -and -not $org) {
+  $instead = 'Give -Url (or -Org) and set SONAR_TOKEN.'
+  $url = Read-Answer 'SonarQube Server address (leave empty for SonarQube Cloud)' $instead
   if (-not $url) {
-    $region = (Read-Host 'SonarQube Cloud region, eu or us [eu]').Trim()
-    $org = (Read-Host 'SonarQube Cloud organization key').Trim()
+    $region = Read-Answer 'SonarQube Cloud region, eu or us [eu]' $instead
+    $org = Read-Answer 'SonarQube Cloud organization key' $instead
     if (-not $org) { Stop-Run 'An address or an organization key is needed.' }
   }
 }
@@ -334,8 +356,7 @@ if (-not $schemeGiven) {
   $url = "https://$url"
 }
 if (-not $script:Token) {
-  $secure = Read-Host 'Token (hidden)' -AsSecureString
-  $script:Token = (New-Object Net.NetworkCredential('', $secure)).Password.Trim()
+  $script:Token = Read-Answer 'Token (hidden)' 'Set SONAR_TOKEN from your secret store, or run this in a console.' -Hidden
 }
 if ($script:Token -notmatch '^[A-Za-z0-9_.=+/-]+$') { Stop-Run 'That does not look like a token.' }
 if (Get-Setting 'SONAR_CA_FILE') { Say 'Note: SONAR_CA_FILE is not used by collect.ps1; import the certificate into the Windows store.' }
@@ -388,4 +409,4 @@ $path = Join-Path (Get-Location).ProviderPath $Out
 Say ''
 Say "Done: $path ($($script:Requests) requests, $($script:Failed) not answered: optional ones are expected)."
 Say 'It holds configuration, project names and user names from your SonarQube. It does not hold the token.'
-Say "Now open code-trust-review.html and drop $Out into it."
+Say "Now open https://bara-sonar.github.io/code-trust-review/ (or code-trust-review.html) and drop $Out into it."

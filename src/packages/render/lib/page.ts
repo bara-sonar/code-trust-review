@@ -278,6 +278,9 @@ export type Page = View & {
   offlineScript?: { script: string; model: unknown } | null;
 };
 
+/** The one inline event handler of the dashboard: a policy that restricts scripts has to name it. */
+export const PRINT = "window.print()";
+
 const NAV = [["overview", "Overview"], ["maturity", "Maturity"], ["domains", "Domains"], ["plan", "Action plan"], ["findings", "Findings"],
   ["discuss", "Still to answer"], ["tables", "Data"]];
 
@@ -291,7 +294,7 @@ export function render(p: Page): string {
     header(p) + part.overview + `<nav class='noprint'>${nav}</nav>` + part.maturity + part.domains + part.plan + part.findings + part.discuss +
     tablesSection(p.tables ?? { projects: [], gates: [], profiles: [] }) + basicsSection(p.basics) +
     "<div class='toolbar noprint'><button id='dl-csv'>Download findings (CSV)</button><button id='dl-json'>Download full results (JSON)</button>" +
-    exports + "<button onclick='window.print()'>Print or save as PDF</button></div>" + part.footer +
+    exports + `<button onclick='${PRINT}'>Print or save as PDF</button></div>` + part.footer +
     `<script type='application/json' id='results'>${part.data}</script><script>${JS}</script>` +
     (p.served ? `<div id='served' data-folder='${esc(p.served.folder)}' hidden></div><script>${p.served.script}</script>` : "") +
     (p.offlineScript ? `<script type='application/json' id='model'>${json(p.offlineScript.model)}</script><script>${p.offlineScript.script}</script>` : "") +

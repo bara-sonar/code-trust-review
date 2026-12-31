@@ -224,6 +224,11 @@ export class Page {
     target.value = value;
     this.fire("input", target);
   }
+  /** A file dropped on the page. */
+  drop(file: { text: () => Promise<string> }) {
+    const event = { type: "drop", target: this.document.body, defaultPrevented: false, preventDefault: () => {}, dataTransfer: { files: [file] } };
+    for (const fn of this.listeners.drop ?? []) fn(event as unknown as Event);
+  }
   press(key: string, target: Element | null = this.document.activeElement) {
     return this.fire("keydown", target ?? this.document.body, key);
   }

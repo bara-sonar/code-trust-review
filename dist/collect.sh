@@ -5,14 +5,20 @@
 # Code Trust Review collector.
 #
 # Reads your SonarQube through its Web API (GET only) and writes code-trust-review-data.json in the current folder.
-# Then open code-trust-review.html and drop that file in.
+# Then open https://bara-sonar.github.io/code-trust-review/ (or code-trust-review.html) and drop that file in.
 #
-#   bash collect.sh      asks for the address and the token
+#   bash collect.sh                              asks for the address and the token
+#   bash collect.sh sonarqube.example.com        SonarQube Server at this address
+#   bash collect.sh --cloud my-org --region us   SonarQube Cloud; the region is eu (default) or us
+# No chmod is needed. The token is never an argument: it is asked at a hidden prompt, or read from SONAR_TOKEN.
 #
 # Unattended: SONAR_URL, SONAR_TOKEN; SONAR_ORG and SONAR_REGION (eu or us) for SonarQube Cloud.
 # Optional: SONAR_CA_FILE (PEM, used instead of curl's certificates), SONAR_SAMPLE (projects examined one by one).
 # HTTPS_PROXY and NO_PROXY are honoured by curl.
 # The token is handed to curl on its input: it is never in a file, in the output or in a process's arguments.
+# Everything is inside one block, so that bash reads it all before it runs any of it: a download that stops half way
+# (curl ... | bash) runs nothing.
+{
 set +x
 set -o pipefail
 export LC_ALL=C
@@ -281,15 +287,38 @@ collect() {
 
 # ---- ask, connect, collect, write
 
+# The arguments win over the environment. An argument that is not understood is not repeated: it could be a token.
+usage='Usage: bash collect.sh [ADDRESS | --cloud ORGANIZATION [--region eu|us]]. The token is not an argument.'
+arg_url= arg_org= arg_region=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --cloud) [ -n "${2:-}" ] || die "$usage"; arg_org=$2; shift 2 ;;
+    --region) case ${2:-} in [eE][uU] | [uU][sS]) arg_region=$2 ;; *) die "$usage" ;; esac; shift 2 ;;
+    -h | --help) say "$usage"; exit 0 ;;
+    -*) die "$usage" ;;
+    *) [ -z "$arg_url" ] && [ -n "$1" ] || die "$usage"; arg_url=$1; shift ;;
+  esac
+done
+[ -z "$arg_url" ] || [ -z "$arg_org" ] || die "$usage"
+
+# Questions are asked on the terminal: with curl ... | bash, the input is the script itself.
+terminal() {
+  if [ -t 0 ]; then exec 5<&0; else { exec 5< /dev/tty; } 2> /dev/null; fi
+}
+
 command -v curl > /dev/null || die "curl is needed."
 token=${SONAR_TOKEN:-}
 unset SONAR_TOKEN
-v_org=${SONAR_ORG:-} url=${SONAR_URL:-} region=${SONAR_REGION:-}
+v_org=${SONAR_ORG:-} url=${SONAR_URL:-} region=${arg_region:-${SONAR_REGION:-}}
+[ -z "$arg_url" ] || { url=$arg_url v_org=; }
+# --cloud is SonarQube Cloud, whatever SONAR_URL says (SONAR_API_URL with it: another Cloud host, as the tests use)
+[ -z "$arg_org" ] || { v_org=$arg_org; [ -n "${SONAR_API_URL:-}" ] || url=; }
 if [ -z "$url" ] && [ -z "$v_org" ]; then
-  read -r -p "SonarQube Server address (leave empty for SonarQube Cloud): " url
+  terminal || die "There is no terminal to ask on. Give the address (or --cloud ORGANIZATION) and set SONAR_TOKEN."
+  read -r -p "SonarQube Server address (leave empty for SonarQube Cloud): " url <&5
   if [ -z "$url" ]; then
-    read -r -p "SonarQube Cloud region, eu or us [eu]: " region
-    read -r -p "SonarQube Cloud organization key: " v_org
+    read -r -p "SonarQube Cloud region, eu or us [eu]: " region <&5
+    read -r -p "SonarQube Cloud organization key: " v_org <&5
     [ -n "$v_org" ] || die "An address or an organization key is needed."
   fi
 fi
@@ -302,7 +331,8 @@ esac
 scheme_given=1
 case $url in http://* | https://*) ;; *://*) die "The address must start with http:// or https://" ;; *) scheme_given= url=https://$url ;; esac
 if [ -z "$token" ]; then
-  read -r -s -p "Token (nothing shows while you type or paste): " token
+  terminal || die "There is no terminal to type the token in. Set SONAR_TOKEN from your secret store, or run this in a terminal."
+  read -r -s -p "Token (nothing shows while you type or paste): " token <&5
   say ""
 fi
 [[ $token =~ ^[A-Za-z0-9_.=+/-]+$ ]] || die "That does not look like a token."
@@ -353,4 +383,6 @@ org_json=null
 say ""
 say "Done: $PWD/$out ($requests requests, $failed not answered: optional ones are expected)."
 say "It holds configuration, project names and user names from your SonarQube. It does not hold the token."
-say "Now open code-trust-review.html and drop $out into it."
+say "Now open https://bara-sonar.github.io/code-trust-review/ (or code-trust-review.html) and drop $out into it."
+exit 0
+}

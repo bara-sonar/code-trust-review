@@ -1,9 +1,11 @@
-// The opening screen of dist/code-trust-review.html: pick or drop the data file, then the dashboard replaces this page.
-// Nothing is sent anywhere: the file is read and scored in the browser.
+// The opening screen of dist/code-trust-review.html: the command to run, then pick or drop the data file it wrote and the
+// dashboard replaces this page. Nothing is sent anywhere: the file is read and scored in the browser.
 /// <reference lib="dom" />
+import { guidedFlow } from "./lib/flow.ts";
 import { openReview, type Opened } from "./lib/open.ts";
 
 export function start() {
+  guidedFlow();
   const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const picker = byId<HTMLInputElement>("file");
   const say = (text: string) => (byId("status").textContent = text);

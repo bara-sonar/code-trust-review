@@ -7,7 +7,8 @@
 #                             Quality Gate enforced
 #                     windows collector parity under Windows PowerShell 5.1
 #   tag v*          : the same, then a GitHub Release with collect.sh, collect.ps1, code-trust-review.html and
-#                     SHA256SUMS. Nothing is uploaded as a workflow artifact.
+#                     SHA256SUMS, then the viewer (only) as index.html on GitHub Pages. The Pages artifact is the only
+#                     workflow artifact.
 #
 # COLLECTOR_SHELLS names the shells a job must test: a missing one fails instead of being skipped.
 #
@@ -120,3 +121,26 @@ jobs:
           gh release create "$GITHUB_REF_NAME"
           dist/collect.sh dist/collect.ps1 dist/code-trust-review.html SHA256SUMS
           --title "Code Trust Review $GITHUB_REF_NAME" --generate-notes --verify-tag
+
+  # The hosted viewer. After the release, so that the commands the page shows never point at older scripts.
+  # Needs, once: Settings > Pages > Source "GitHub Actions", and the github-pages environment allowing v* tags.
+  pages:
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # checkout
+      pages: write # publishes the site
+      id-token: write # proves to Pages which workflow is deploying
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The viewer, and nothing else, as the site
+        run: mkdir site && cp dist/code-trust-review.html site/index.html
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

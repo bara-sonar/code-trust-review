@@ -5,7 +5,7 @@ import { createServer, type Server } from "node:http";
 
 type Reply = [number, unknown, Record<string, string>?];
 export type Route = Reply | ((query: Record<string, string>) => unknown);
-export type Seen = { path: string; query: Record<string, string>; headers: IncomingHttpHeaders };
+export type Seen = { method: string; path: string; query: Record<string, string>; headers: IncomingHttpHeaders };
 
 /** A real HTTP server on 127.0.0.1. routes: path -> [status, body, headers?] or a function of the query. */
 export class FakeSonar {
@@ -27,7 +27,7 @@ export class FakeSonar {
       const url = new URL(req.url!, "http://fake");
       const query = Object.fromEntries(url.searchParams);
       const path = url.pathname.slice(1);
-      this.requests.push({ path, query, headers: req.headers });
+      this.requests.push({ method: req.method!, path, query, headers: req.headers });
       const route = this.routes[path] ?? [404, {}];
       const [status, body, headers = {}] = typeof route === "function" ? (await route(query)) as Reply : route;
       const raw = typeof body === "string" ? body : JSON.stringify(body);

@@ -19,7 +19,8 @@ Each folder is one deep module.
 | `plan` | every SonarQube request, as data |
 | `collect` | the executor of the plan, and the replay of a collector script's file |
 | `collectors` | the generator of `collect.sh` and `collect.ps1`, and their hand-written interpreters |
-| `viewer` | the offline page that opens a data file |
+| `viewer` | the offline page: the commands to run, then the data file to the dashboard |
+| `docs` | the generated sections of `SECURITY.md` and `README.md` |
 | `report` | data and answers to the dashboard page |
 | `checks`, `scoring`, `render` | the rules, the score, the HTML |
 | `client` | Web API client; the transport is injected |

@@ -1,6 +1,6 @@
 {
   "name": "code-trust-review",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Code Trust Review: assess a SonarQube Server or Cloud instance and write a scored dashboard",
   "license": "MIT",
   "type": "module",
@@ -16,6 +16,7 @@
   "scripts": {
     "bundle": "node scripts/build.mjs",
     "build:collectors": "node scripts/build.mjs --collectors",
+    "docs:endpoints": "node scripts/docs.mjs",
     "typecheck": "node scripts/typecheck.mjs",
     "lint:boundaries": "node scripts/boundaries.mjs",
     "test": "node --test \"src/packages/*/tests/*.test.ts\"",
