@@ -15,7 +15,7 @@ def parse_advice(path):
     with open(path, encoding="utf-8") as f:
         text = f.read()
     for line in text.splitlines():
-        m = re.match(r"^##\s+(\d+\.\d+)\b\s*(.*)$", line)
+        m = re.match(r"^##\s+(\d+\.\d+)\b(.*)$", line)
         if m:
             ref = m.group(1)
             out[ref] = {"title": m.group(2).strip(), "why": "", "advice": []}
